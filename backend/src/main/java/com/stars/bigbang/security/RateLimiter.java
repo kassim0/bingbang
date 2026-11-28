@@ -12,17 +12,18 @@ import java.time.temporal.ChronoUnit;
 public class RateLimiter {
     private static final int CACHE_MAX_ENTRIES = 5;
     private static final Duration cacheDuration = Duration.of(10, ChronoUnit.MINUTES);
-    private Cache<String, Bucket> cache;
+    private final Cache<String, Bucket> cache;
 
     public RateLimiter(Cache<String, Bucket> cache) {
-        this.cache = cache;
-    }
-
-    public boolean tryConsume(String key){
         this.cache = Caffeine.newBuilder()
                 .maximumSize(CACHE_MAX_ENTRIES)
                 .expireAfterWrite(cacheDuration)   // une entrée est oubliée après X minutes
                 .build();
+    }
+
+    public boolean tryConsume(String key){
+
+        cache.get(key, key -> k -> newBucket());
 
         return true;
     }

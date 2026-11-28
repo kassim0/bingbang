@@ -141,49 +141,150 @@ Ordre conseillé : 0 → 1 → 2 → 3 → 4. Les commentaires (phase 2) passent
 
 **Périmètre** : uniquement la partie (2) de `SEC-05` dans `docs/AUDIT.md`. La suppression des invités vides par un cron est reportée en phase 6. La création de l'invité dès l'ouverture de la page est gardée telle quelle.
 
-**Principe : le seau à jetons** (*token bucket*) :
-- chaque adresse IP a un seau qui contient au maximum N jetons (la **capacité**) ;
-- créer un invité consomme 1 jeton ; un seau vide → `429 Too Many Requests` ;
-- le seau se remplit tout seul avec le temps (le **refill**), par exemple 5 jetons par heure.
+**Décisions déjà prises** :
+1. Les chiffres : **5 invités**, avec un retour **progressif** de 5 jetons par heure.
+2. L'endroit : **dans le contrôleur**, sur `guest()` et `register()`.
+3. Le 429 : **une exception dédiée**, gérée par un `@RestControllerAdvice`.
 
-Bucket4j gère tout ce calcul, sans thread ni tâche planifiée : à chaque appel, il calcule le nombre de jetons revenus depuis la dernière fois. Toi, tu gères **un seau par IP**.
+---
 
-**Concepts clés** :
-- **`Bucket`** : l'objet seau, *thread-safe*, créé avec `Bucket.builder().addLimit(...)`. La limite se décrit avec `capacity(...)` et `refillGreedy(...)` ou `refillIntervally(...)` :
-  - `refillGreedy(5, 1 h)` rend les jetons **progressivement** (1 toutes les 12 min) ;
-  - `refillIntervally(5, 1 h)` les rend **d'un coup**, au bout d'une heure.
-  Conseil : `greedy`, plus doux pour un vrai utilisateur.
-- **`tryConsumeAndReturnRemaining(1)`** renvoie une `ConsumptionProbe` : `isConsumed()` dit si c'est accepté, `getNanosToWaitForRefill()` dit combien de temps attendre. Ça sert pour l'en-tête `Retry-After` (en secondes).
-- **Un seau par IP, sans fuite mémoire** : une simple `Map<String, Bucket>` grossit pour toujours, à une entrée par IP jamais revue. Utilise un **cache Caffeine** (déjà dans le projet, voir `GameSearchService`) avec `expireAfterAccess` : une IP inactive depuis plus longtemps que la durée du refill est oubliée. Ça ne pose pas de problème, puisque son seau serait de toute façon redevenu plein.
+##### Partie A — Comprendre (à lire avant de coder)
 
-**Décisions à prendre avant de coder** :
-1. **Les chiffres** : capacité et vitesse de remplissage. Conseil : 5 invités, avec un retour de 5 jetons par heure. C'est assez pour une famille derrière la même box qui ouvre l'app sur plusieurs appareils ou en navigation privée, et ça bloque un script dès la 6e création.
-   > Ma décision : 5 invité avec rendu progressif
-2. **Où vérifier la limite** : dans `AuthController.guest()` (qui reçoit alors la `HttpServletRequest` pour lire l'IP), ou dans un filtre dédié ?
-   Conseil : dans le contrôleur. C'est plus simple, et la limite reste visible à côté de la route qu'elle protège. Un filtre devient intéressant quand plusieurs routes sont concernées : tu pourras y passer au moment de SEC-07.
-   > Ma décision : dans le controller sur guest() et register()
-3. **Comment renvoyer le 429 avec `Retry-After`** :
-   - soit le contrôleur construit lui-même la réponse (`ResponseEntity.status(429).header("Retry-After", ...)`) ;
-   - soit tu crées une exception dédiée, gérée par un `@RestControllerAdvice` (il n'y en a pas encore dans le projet).
-   Conseil : l'exception. Tu la réutiliseras telle quelle pour SEC-07.
-   > Ma décision : créer l'exception dédiée
+**A.1 — Le problème.** Aujourd'hui, `POST /api/auth/guest` crée une ligne dans `users` à chaque appel. Une boucle de trois lignes dans un terminal peut créer un million de comptes. On veut une règle : **« une même adresse IP peut créer 5 invités, puis le droit revient petit à petit »**.
 
-**Étapes** :
+**A.2 — Le seau à jetons (*token bucket*).** C'est une image pour décrire cette règle :
 
-1. **Dépendance Maven** : Bucket4j, partie *core* (la version locale, en mémoire, suffit).
-   - ⚠️ Le nom de l'artefact a changé selon les versions (`com.bucket4j:bucket4j-core`, puis `com.bucket4j:bucket4j_jdk17-core`). Vérifie sur Maven Central le nom et la dernière version compatibles avec Java 17.
-2. **Composant `RateLimiter`** (par exemple dans `security/`), qui ne connaît ni HTTP ni les invités :
-   - une méthode du genre `tryConsume(String key)`, qui renvoie le résultat (accepté ou non, et le temps d'attente) ;
-   - à l'intérieur : le cache Caffeine `clé → Bucket`, et la création du seau à la première utilisation d'une clé (`cache.get(key, k -> newBucket())`) ;
-   - **capacité et durée lues depuis `application.properties`** (`@Value` ou `@ConfigurationProperties`), et pas écrites en dur : voir l'étape 5, c'est indispensable pour les tests.
-   - Préfixe la clé par l'usage (`"guest:" + ip`) : pour SEC-07, il suffira d'utiliser `"login:" + ip` dans le même composant, sans que les deux compteurs se mélangent.
-3. **`AuthController.guest()`** : récupérer l'IP avec `request.getRemoteAddr()`, appeler le limiteur, et répondre 429 si le seau est vide (décisions 2 et 3). L'invité ne doit **pas** être créé dans ce cas : la vérification se fait **avant** `generateGuestUser()`.
-4. **IP derrière un proxy** : en local, `getRemoteAddr()` donne la vraie IP. Une fois déployé derrière un proxy (Nginx, hébergeur), il donnera celle du proxy : **tous les visiteurs partageraient le même seau**, et le 6e visiteur de l'heure serait bloqué. Il faudra alors `server.forward-headers-strategy=native` (ou `framework`), qui lit `X-Forwarded-For`. ⚠️ Ne l'active **que** derrière un proxy de confiance : sans proxy, n'importe qui peut inventer cet en-tête et changer d'IP à chaque requête. Note ce point pour le déploiement, rien à faire maintenant.
-5. **Configuration par environnement** : ⚠️ c'est le piège principal.
-   - `AuthControllerTest` crée des dizaines d'invités, tous depuis `127.0.0.1`. Avec une limite de 5, il casse.
-   - Les e2e aussi : chaque ouverture de page sans token crée un invité, et les tests tournent en parallèle contre ton backend de dev.
-   - Mets donc la **valeur stricte dans `application.properties`** (sûre par défaut, comme pour `JWT_SECRET`), une **valeur très haute dans `src/test/resources/application.properties`**, et une valeur haute dans ton `backend/.env` pour le dev et les e2e.
-6. **Front** : `guest()` peut maintenant échouer en 429. Aujourd'hui, ça tombe dans `clearSession()` et le visiteur reste sans compte. C'est acceptable pour un cas d'abus. Optionnel : afficher un message (« Trop de tentatives, réessaie plus tard »).
+- un seau contient des **jetons**, au maximum 5 : c'est la **capacité** ;
+- créer un invité **coûte 1 jeton** ;
+- un seau **vide** veut dire **refus** : on répond `429 Too Many Requests` ;
+- le seau **se remplit tout seul** avec le temps : c'est le **refill**. Avec « 5 par heure, progressif », 1 jeton revient toutes les 12 minutes, sans jamais dépasser 5.
+
+```
+12h00  [●●●●●]  seau plein
+12h01  [●●●●○]  création → OK
+12h02  [○○○○○]  4 autres créations → OK, le seau est vide
+12h03  [○○○○○]  création → REFUSÉE (429, « réessaie dans 9 min »)
+12h12  [●○○○○]  un jeton est revenu → une création possible
+```
+
+👉 **Tu ne codes pas le seau.** C'est la classe `Bucket` de la bibliothèque **Bucket4j**. Tu la crées en lui donnant la règle, puis tu lui demandes « je peux prendre un jeton ? ». Elle calcule seule combien de jetons sont revenus depuis la dernière fois : pas de minuteur, pas de `@Scheduled`.
+
+**A.3 — Un seau par IP.** Avec un seul seau pour tout le site, les 5 premiers visiteurs de l'heure bloqueraient tous les autres. Il faut donc **un seau par IP**, rangé sous une **clé** :
+
+```
+"guest:82.64.1.10"   → [●●●○○]
+"guest:90.12.5.33"   → [●●●●●]
+"guest:176.3.8.200"  → [○○○○○]   ← ce script est bloqué, les autres non
+```
+
+Le préfixe `guest:` servira pour SEC-07 : on mettra `"login:" + ip` dans le même composant, sans que les deux compteurs se mélangent.
+
+**A.4 — Où ranger les seaux : le cache Caffeine.** Il faut une structure « clé → seau ». Une `Map<String, Bucket>` marcherait, mais chaque IP vue une seule fois y resterait **pour toujours**. Au bout de quelques mois, la mémoire du serveur serait pleine : c'est une **fuite mémoire**.
+
+**Caffeine** est une bibliothèque, déjà utilisée dans `GameSearchService`, qui fournit **une `Map` qui fait son propre ménage** : elle oublie les entrées selon une règle que tu choisis.
+
+- `expireAfterAccess(1 h)` : on oublie une IP qui n'est **pas revenue** depuis une heure. Ce n'est pas grave : au bout d'une heure, son seau serait de toute façon redevenu plein. Si elle revient, on lui recrée un seau plein, et le résultat est le même.
+- `maximumSize(...)` : un garde-fou sur le **nombre d'IP retenues**, par exemple 100 000. Il n'a **rien à voir** avec les 5 jetons (voir le piège n° 1 plus bas).
+- `cache.get(clé, k -> calcul)` : « rends-moi la valeur de cette clé ; si elle n'existe pas, exécute le calcul, retiens le résultat et rends-le ». Ici, le calcul est « fabriquer un seau neuf ».
+
+**A.5 — Le chemin complet d'une requête :**
+
+```
+POST /api/auth/guest  (depuis 82.64.1.10)
+        │
+        ▼
+AuthController.guest(request)
+   ip = request.getRemoteAddr()
+   résultat = rateLimiter.tryConsume("guest:" + ip)
+        │
+        ▼
+RateLimiter.tryConsume(key)
+   seau = cache.get(key, k -> nouveau seau plein)   ← Caffeine
+   probe = seau.tryConsumeAndReturnRemaining(1)      ← Bucket4j
+   renvoie : accepté ? + secondes à attendre
+        │
+        ▼
+AuthController
+   refusé  → throw TooManyRequestsException(secondes)  → l'advice répond 429 + Retry-After
+   accepté → authService.generateGuestUser()            → 200
+```
+
+---
+
+##### Partie B — Qui fait quoi
+
+| Pièce | Fournie par | Son rôle | Ce qu'elle ne connaît pas |
+|---|---|---|---|
+| `Bucket` | Bucket4j | un seau : compter les jetons, calculer le refill | les IP, HTTP |
+| `Cache<String, Bucket>` | Caffeine | ranger un seau par clé, oublier les vieilles clés | les jetons |
+| `RateLimiter` | **toi** | assembler les deux : « cette clé a-t-elle droit à une action ? » | HTTP, les invités |
+| exception + `@RestControllerAdvice` | **toi** | transformer « refusé » en réponse 429 | les seaux |
+| `AuthController` | **toi** | lire l'IP, demander au limiteur, refuser ou créer | comment marche le seau |
+
+`RateLimiter` ne manipule que des `String` (les clés). C'est pour ça qu'on peut le tester sans Spring et le réutiliser pour SEC-07.
+
+---
+
+##### Partie C — Construire pas à pas
+
+Chaque étape doit compiler avant de passer à la suivante.
+
+**Étape 1 — Dépendance Maven** ✅ déjà faite (`com.bucket4j:bucket4j_jdk17-core` dans `pom.xml`).
+
+**Étape 2 — Les réglages dans `application.properties`.**
+- Trois propriétés : la capacité (5), le nombre de jetons rendus (5) et la période du refill (`1h`). Spring sait convertir `1h` ou `10m` en `Duration`.
+- Pour les noms, inspire-toi de `bingbang.search.cache-duration`, par exemple `bingbang.rate-limit.guest.capacity`.
+- La valeur stricte va dans `application.properties` (sûre par défaut, comme pour `JWT_SECRET`), une valeur haute dans `src/test/resources/application.properties` et dans `backend/.env` (voir l'étape 8).
+
+**Étape 3 — Le constructeur de `RateLimiter`.**
+- Il reçoit les réglages avec `@Value` (comme `cacheDuration` dans le constructeur de `GameSearchService`), les garde dans des attributs, et construit le cache **lui-même** avec `Caffeine.newBuilder()...build()`.
+- Le cache ne doit **pas** être un paramètre du constructeur : Spring chercherait un bean de type `Cache<String, Bucket>` à injecter, n'en trouverait aucun, et l'application ne démarrerait pas.
+
+**Étape 4 — Fabriquer un seau neuf : une méthode privée `newBucket()`.**
+- Elle renvoie un `Bucket` plein, construit avec la règle lue à l'étape 3.
+- Forme de l'API Bucket4j 8.x : `Bucket.builder().addLimit(limit -> limit.capacity(...).refillGreedy(..., ...)).build()`.
+- `refillGreedy` rend les jetons **progressivement** (ta décision). `refillIntervally` les rendrait tous d'un coup à la fin de la période.
+
+**Étape 5 — `tryConsume(String key)`.**
+1. Récupérer le seau de cette clé : `cache.get(key, k -> newBucket())`. Garde la valeur renvoyée dans une variable : **c'est** le seau de cette IP.
+2. Lui demander un jeton : `bucket.tryConsumeAndReturnRemaining(1)` renvoie une `ConsumptionProbe`.
+   - `probe.isConsumed()` : `true` si le jeton a été pris, donc accepté ;
+   - `probe.getNanosToWaitForRefill()` : le temps d'attente avant le prochain jeton, **en nanosecondes**.
+3. Renvoyer le résultat. Un simple `boolean` ne suffit pas, car le contrôleur a aussi besoin du temps d'attente pour `Retry-After`. Crée un petit `record` à toi, par exemple `RateLimitResult(boolean allowed, long retryAfterSeconds)`.
+   - Conversion : `TimeUnit.NANOSECONDS.toSeconds(...)` arrondit **vers le bas** (8 min 59 s donne 539 s). Ajoute 1 pour ne pas dire au client de revenir trop tôt.
+
+**Étape 6 — L'exception et l'advice.**
+- `TooManyRequestsException extends RuntimeException`, qui porte `retryAfterSeconds`.
+- Une classe `@RestControllerAdvice` (la première du projet) avec une méthode `@ExceptionHandler(TooManyRequestsException.class)` qui renvoie `ResponseEntity.status(429).header("Retry-After", ...)`.
+
+**Étape 7 — Le contrôleur.**
+- Ajouter `RateLimiter` comme attribut `final`. Avec `@AllArgsConstructor`, Spring l'injecte tout seul.
+- `guest(HttpServletRequest request)` : Spring fournit la requête si tu la déclares en paramètre.
+- Appeler le limiteur **avant** `generateGuestUser()`. Si c'est refusé, lancer l'exception : l'invité ne doit **pas** être créé.
+- Pareil pour `register()` (ta décision n° 2), avec une autre clé : `"register:" + ip`.
+
+**Étape 8 — Ne pas casser les tests et les e2e.** ⚠️ C'est le piège principal.
+- `AuthControllerTest` crée des dizaines d'invités, tous depuis `127.0.0.1`. Avec une limite de 5, il casse. Il faut donc une capacité très haute dans `src/test/resources/application.properties`.
+- Les e2e ouvrent des dizaines de pages sans token, et chaque ouverture crée un invité. Il faut aussi une capacité haute dans ton `backend/.env`.
+
+**Étape 9 — Front.** `guest()` peut maintenant échouer en 429. Aujourd'hui, ça tombe dans `clearSession()` et le visiteur reste sans compte. C'est acceptable pour un cas d'abus. Optionnel : afficher « Trop de tentatives, réessaie plus tard ».
+
+**Étape 10 — À noter pour le déploiement (rien à faire maintenant).**
+- Derrière un proxy (Nginx, hébergeur), `getRemoteAddr()` renvoie l'IP **du proxy**. Tous les visiteurs partageraient alors le même seau, et le 6e visiteur de l'heure serait bloqué.
+- Il faudra activer `server.forward-headers-strategy=native` (ou `framework`), qui lit l'en-tête `X-Forwarded-For`.
+- ⚠️ Ne l'active **que** derrière un proxy de confiance : sans proxy, n'importe qui peut inventer cet en-tête et changer d'IP à chaque requête.
+
+---
+
+##### Pièges fréquents
+
+1. **Confondre la capacité du seau et la taille du cache.** « 5 » est le nombre de **jetons par seau**. `maximumSize` est le nombre d'**IP retenues en même temps**. Avec `maximumSize(5)`, la 6e IP ferait oublier une des 5 premières, et donc remettrait son seau à plein : un attaquant n'aurait qu'à alterner quelques IP pour ne jamais être bloqué.
+2. **`expireAfterWrite` au lieu de `expireAfterAccess`.** Avec `expireAfterWrite(10 min)`, le seau d'un script bloqué est supprimé 10 minutes après sa création, même si le script continue d'appeler : il retrouve alors 5 jetons. Avec `expireAfterAccess(durée du refill)`, une IP active n'est jamais oubliée.
+3. **Copier le code de `GameSearchService` sans l'adapter.** Les deux classes utilisent Caffeine, mais pas pour la même chose : un cache de résultats peut se permettre d'oublier n'importe quand, alors qu'un seau oublié trop tôt est une limite contournée.
+4. **La lambda de `cache.get`.** Elle reçoit la clé et renvoie la valeur : `k -> newBucket()`. Le nom `k` ne doit pas être celui du paramètre de la méthode (`key`), sinon Java refuse de compiler (« variable already defined »).
+5. **Ignorer ce que renvoie `cache.get`.** Si tu n'utilises pas le seau renvoyé, aucun jeton n'est jamais consommé et la limite ne bloque rien.
+
+---
 
 **Tests** :
 - Unitaire (`RateLimiterTest`, sans Spring) : crée le limiteur directement avec une petite capacité (par exemple 2).
