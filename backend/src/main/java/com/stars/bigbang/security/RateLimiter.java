@@ -2,9 +2,10 @@ package com.stars.bigbang.security;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.stars.bigbang.dto.payload.RateLimitResult;
 import io.github.bucket4j.Bandwidth;
-import io.github.bucket4j.BandwidthBuilder;
 import io.github.bucket4j.Bucket;
+import io.github.bucket4j.ConsumptionProbe;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -13,42 +14,46 @@ import java.time.temporal.ChronoUnit;
 
 @Component
 public class RateLimiter {
-    private int CACHE_MAX_ENTRIES;
-    private int TOKEN_LIMIT;
-    private Duration REFILL_DURATION;
+    private final int bucketCapacity;
+    private final int refillTokens;
+    private final Duration refillPeriod;
     private final Cache<String, Bucket> cache;
 
 
     public RateLimiter(
-            @Value(value = "${bingbang.rate-limit.guest.capacity}") int CACHE_MAX_ENTRIES,
-            @Value(value = "${bingbang.rate-limit.guest.token-limit}") int TOKEN_LIMIT,
-            @Value(value = "${bingbang.rate-limit.guest.refill-duration}") Duration REFILL_DURATION,
-            @Value(value = "${bingbang.rate-limit.ip.duration}") Duration CACHE_DURATION,
-            @Value(value = "${bingbang.rate-limit.ip.capacity}") int CACHE_CAPACITY)
+            @Value("${bingbang.rate-limit.guest.capacity}") int bucketCapacity,
+            @Value("${bingbang.rate-limit.guest.refill-tokens}") int refillTokens,
+            @Value("${bingbang.rate-limit.guest.refill-period}") Duration refillPeriod,
+            @Value("${bingbang.rate-limit.cache.max-entries}") int cacheMaxEntries)
     {
-        this.CACHE_MAX_ENTRIES = CACHE_MAX_ENTRIES;
-        this.TOKEN_LIMIT = TOKEN_LIMIT;
-        this.REFILL_DURATION = REFILL_DURATION;
+        Duration cacheExpireAfterAccess = Duration
+                .ofHours(bucketCapacity)
+                .dividedBy(refillTokens)
+                .multipliedBy(refillPeriod.toHours());
+
+        this.bucketCapacity = bucketCapacity;
+        this.refillTokens = refillTokens;
+        this.refillPeriod = refillPeriod;
         this.cache = Caffeine.newBuilder()
-                .maximumSize(CACHE_CAPACITY)
-                .expireAfterWrite(CACHE_DURATION)  // une entrée est oubliée après X minutes
+                .maximumSize(cacheMaxEntries)
+                .expireAfterAccess(cacheExpireAfterAccess)
                 .build();
     }
 
-    public boolean tryConsume(String key){
-
-        return true;
+    public RateLimitResult tryConsume(String key){
+        Bucket bucket = this.cache.get(key,k-> newBucket());
+        ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);
+        return new RateLimitResult(probe.isConsumed(), probe.getNanosToWaitForRefill());
     }
 
     private Bucket newBucket(){
         Bandwidth bandwidth = Bandwidth.builder()
-                .capacity(CACHE_MAX_ENTRIES)
-                .refillGreedy(TOKEN_LIMIT,REFILL_DURATION)
+                .capacity(bucketCapacity)
+                .refillGreedy(refillTokens, refillPeriod)
                 .build();
 
-        Bucket newBucket = Bucket.builder()
+        return Bucket.builder()
                 .addLimit(bandwidth)
                 .build();
-
     }
 }
