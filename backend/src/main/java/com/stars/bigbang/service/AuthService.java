@@ -44,6 +44,7 @@ public class AuthService {
 
     @Transactional
     public AuthResponseDto createAccount(RegisterRequestDto registerRequestDto, UserPrincipal userPrincipal) {
+
         if(userPrincipal != null ){
             if(userPrincipal.isGuest()){
                 User guestUser = updateGuestUser(registerRequestDto,userPrincipal.getId());
@@ -51,6 +52,7 @@ public class AuthService {
             }
             throw new ResponseStatusException(HttpStatus.CONFLICT, ALREADY_CONNECTED);
         }
+
         User newUser = createUser(registerRequestDto,false);
         return generateAuthReponse(newUser);
     }

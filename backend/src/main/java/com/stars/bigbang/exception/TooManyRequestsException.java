@@ -1,15 +1,15 @@
 package com.stars.bigbang.exception;
 
-public class TooManyRequestsException extends RuntimeException{
+import lombok.Getter;
 
-    private long retryAfyerSeconds;
+@Getter
+public class TooManyRequestsException extends RuntimeException {
 
-    public TooManyRequestsException(long retryAfyerSeconds) {
-        super("Too many requests for " + retryAfyerSeconds + " seconds");
-        this.retryAfyerSeconds = retryAfyerSeconds;
+    private final long retryAfter;
+
+    public TooManyRequestsException(long retryAfter) {
+        super("Too many requests, retry after " + retryAfter + " seconds");
+        this.retryAfter = retryAfter;
     }
 
-    public long getRetryAfyerSeconds() {
-        return this.retryAfyerSeconds;
-    }
 }
