@@ -23,13 +23,13 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
 
     private final AuthService authService;
-    private RateLimiter rateLimiter;
+    private final RateLimiter rateLimiter;
 
     @PostMapping(value = "/register")
     public ResponseEntity<AuthResponseDto> register(HttpServletRequest request,
                                                     @Valid @RequestBody RegisterRequestDto registerRequestDto,
                                                     @AuthenticationPrincipal UserPrincipal userPrincipal) {
-        assertRateLimit(request.getRemoteAddr());
+        assertRateLimit("register "+request.getRemoteAddr());
         return ResponseEntity.status(HttpStatus.CREATED).body(authService.createAccount(registerRequestDto,userPrincipal));
     }
 
@@ -46,7 +46,7 @@ public class AuthController {
 
     @PostMapping(value="/guest")
     public ResponseEntity<AuthResponseDto> guest(HttpServletRequest request) {
-        assertRateLimit(request.getRemoteAddr());
+        assertRateLimit("guest "+request.getRemoteAddr());
         return ResponseEntity.ok(authService.generateGuestUser());
     }
 
@@ -56,10 +56,10 @@ public class AuthController {
         return ResponseEntity.noContent().build();
     }
 
-    private void assertRateLimit(String ipAddress){
-        RateLimitResult rateLimiterResult = rateLimiter.tryConsume(ipAddress);
+    private void assertRateLimit(String key) {
+        RateLimitResult rateLimiterResult = rateLimiter.tryConsume(key);
 
-        if (!rateLimiterResult.allowed()){
+        if (!rateLimiterResult.allowed()) {
             throw new TooManyRequestsException(rateLimiterResult.retryAfterSeconds());
         }
     }
