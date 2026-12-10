@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
 
 @Component
 public class RateLimiter {
-    private final int bucketCapacity;
+    private final int bucketMaxTokens;
     private final int refillTokens;
     private final Duration refillPeriod;
     private final Cache<String, Bucket> cache;
@@ -28,23 +28,23 @@ public class RateLimiter {
      * nécessaire pour remplir entièrement un bucket vide : passé ce délai, le bucket serait de
      * toute façon plein, donc le recréer à la prochaine requête revient au même.
      *
-     * @param bucketCapacity  nombre maximal de jetons dans un bucket (taille de la rafale autorisée)
+     * @param bucketMaxTokens nombre maximal de jetons dans un bucket (taille de la rafale autorisée)
      * @param refillTokens    nombre de jetons ajoutés à chaque période de recharge
      * @param refillPeriod    durée d'une période de recharge
      * @param cacheMaxEntries nombre maximal de buckets gardés en mémoire ; au-delà, Caffeine évince
      *                        les entrées les moins utiles
      */
     public RateLimiter(
-            @Value("${bingbang.rate-limit.guest.capacity}") int bucketCapacity,
-            @Value("${bingbang.rate-limit.guest.refill-tokens}") int refillTokens,
-            @Value("${bingbang.rate-limit.guest.refill-period}") Duration refillPeriod,
+            @Value("${bingbang.rate-limit.bucket.max-tokens}") int bucketMaxTokens,
+            @Value("${bingbang.rate-limit.bucket.refill-tokens}") int refillTokens,
+            @Value("${bingbang.rate-limit.bucket.refill-period}") Duration refillPeriod,
             @Value("${bingbang.rate-limit.cache.max-entries}") int cacheMaxEntries)
     {
         Duration cacheExpireAfterAccess = refillPeriod
-                .multipliedBy(bucketCapacity)
+                .multipliedBy(bucketMaxTokens)
                 .dividedBy(refillTokens);
 
-        this.bucketCapacity = bucketCapacity;
+        this.bucketMaxTokens = bucketMaxTokens;
         this.refillTokens = refillTokens;
         this.refillPeriod = refillPeriod;
         this.cache = Caffeine.newBuilder()
@@ -68,7 +68,7 @@ public class RateLimiter {
     }
 
     /**
-     * Crée un nouveau bucket plein, de capacité {@code bucketCapacity}, rechargé de façon
+     * Crée un nouveau bucket plein, de capacité {@code bucketMaxTokens}, rechargé de façon
      * « greedy » : les {@code refillTokens} jetons sont ajoutés progressivement au fil de
      * {@code refillPeriod} plutôt qu'en une seule fois à la fin de la période.
      *
@@ -76,7 +76,7 @@ public class RateLimiter {
      */
     private Bucket newBucket(){
         Bandwidth bandwidth = Bandwidth.builder()
-                .capacity(bucketCapacity)
+                .capacity(bucketMaxTokens)
                 .refillGreedy(refillTokens, refillPeriod)
                 .build();
 
