@@ -9,7 +9,7 @@
 
 # Roadmap en cours
 
-- Je suis la roadmap `docs/roadmap-v0.1.md`. Quand je parle de « la roadmap », c'est celle-ci.
+- Je suis la roadmap `docs/roadmap-v0.1.md`. Quand je parle de « la roadmap », c'est celle-ci. Actuellement je viens de terminer la SEC-05.
 - `docs/ROADMAP.md` : document de référence seulement (état wiki vs code, renvois à `docs/AUDIT.md`, ce qui existe sur `claude/features`). Ce n'est pas la roadmap que je suis.
 - `docs/roadmap-account-system.md` est terminée (le 10/11/2026), elle n'est gardée que comme archive.
 
