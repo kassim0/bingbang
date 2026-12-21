@@ -11,9 +11,13 @@ test('modifies a games list name and its games', async ({page}) => {
 
   await gamesListCard(page, initialName).click();
 
+  // Chaque popup donne le focus à un champ à la fin de son animation : on l'attend avant d'écrire,
+  // sinon il peut arriver pendant la saisie et le texte part dans le mauvais champ.
+  await expect(page.getByTestId('edit-list-name-input')).toBeFocused();
   await page.getByTestId('edit-list-name-input').fill(updatedName);
 
   await page.getByTestId('my-list-add-game').click();
+  await expect(page.getByTestId('search-bar-input')).toBeFocused();
   const addedGameName = await addFirstSearchResult(page, 'zelda');
   await page.getByTestId('popup-confirm').click();
 
@@ -25,6 +29,8 @@ test('modifies a games list name and its games', async ({page}) => {
   ]);
   expect(updateResponse.ok()).toBeTruthy();
 
+  // Après la réponse, le front recharge encore les listes : fermer avant la fin ouvrirait « Discard your changes? »
+  await expect(page.getByText('List saved')).toBeVisible();
   await page.getByTestId('my-list-close').click();
 
   const updatedCard = gamesListCard(page, updatedName);

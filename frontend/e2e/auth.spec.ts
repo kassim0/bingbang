@@ -69,7 +69,8 @@ test('revokes the token on the server when logging out', async ({page, request})
   // et elle retire du navigateur le token refusé.
   await page.evaluate(token => localStorage.setItem('token', token), oldToken!);
   await page.reload();
-  await expect.poll(() => storedToken(page)).toBeNull();
+  // Pas toBeNull : l'app enregistre aussitôt le token d'un nouvel invité à la place.
+  await expect.poll(() => storedToken(page)).not.toBe(oldToken);
   await expect(page.getByTestId('connected-username')).toBeHidden();
 });
 

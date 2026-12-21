@@ -114,6 +114,8 @@ export async function addFirstSearchResult(page: Page, searchTerm: string): Prom
 export async function createGamesList(page: Page, listName: string, searchTerms: string[]): Promise<string[]> {
   await page.goto('/');
   await page.getByTestId('open-search-popup').click();
+  // Même piège que dans openRegisterForm : on attend le focus de la popup avant d'écrire.
+  await expect(page.getByTestId('list-name-input')).toBeFocused();
   await page.getByTestId('list-name-input').fill(listName);
 
   const addedNames: string[] = [];
