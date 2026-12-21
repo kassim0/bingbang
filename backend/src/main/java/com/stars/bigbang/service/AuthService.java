@@ -2,7 +2,7 @@ package com.stars.bigbang.service;
 
 import com.stars.bigbang.dto.payload.LoginRequestDto;
 import com.stars.bigbang.dto.payload.RegisterRequestDto;
-import com.stars.bigbang.dto.response.AuthResponseDto;
+import com.stars.bigbang.dto.AuthResult;
 import com.stars.bigbang.dto.response.UserDto;
 import com.stars.bigbang.entity.User;
 import com.stars.bigbang.repository.GamesListRepository;
@@ -43,7 +43,7 @@ public class AuthService {
     }
 
     @Transactional
-    public AuthResponseDto createAccount(RegisterRequestDto registerRequestDto, UserPrincipal userPrincipal) {
+    public AuthResult createAccount(RegisterRequestDto registerRequestDto, UserPrincipal userPrincipal) {
 
         if(userPrincipal != null ){
             if(userPrincipal.isGuest()){
@@ -59,7 +59,7 @@ public class AuthService {
 
     //Toute cette méthode aurrait pu être remplacer par authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(email, password));
     @Transactional
-    public AuthResponseDto login(LoginRequestDto loginRequestDto, UserPrincipal userPrincipal) {
+    public AuthResult login(LoginRequestDto loginRequestDto, UserPrincipal userPrincipal) {
         String email =  normalizeEmail(loginRequestDto.email());
         Optional<User> user = userRepository.findByEmail(email);
 
@@ -126,17 +126,17 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,"Email already in use");
     }
 
-    private AuthResponseDto generateAuthReponse(User user){
+    private AuthResult generateAuthReponse(User user){
         String token;
         token = user.isGuest()
                 ? jwtService.generateGuestToken(user.getEmail(), user.getTokenVersion())
                 : jwtService.generateToken(user.getEmail(), user.getTokenVersion());
         UserDto userDto = new UserDto(user.getEmail(), user.getUsername(),user.isGuest());
 
-        return new AuthResponseDto(token, userDto);
+        return new AuthResult(token, userDto);
     }
 
-    public AuthResponseDto generateGuestUser() {
+    public AuthResult generateGuestUser() {
         RegisterRequestDto registerRequestDto = generateRandomAuth();
         User newGuestUser = createUser(registerRequestDto,true);
         return generateAuthReponse(newGuestUser);

@@ -2,7 +2,7 @@ package com.stars.bigbang.controller;
 
 import com.stars.bigbang.dto.payload.LoginRequestDto;
 import com.stars.bigbang.dto.payload.RegisterRequestDto;
-import com.stars.bigbang.dto.response.AuthResponseDto;
+import com.stars.bigbang.dto.AuthResult;
 import com.stars.bigbang.dto.response.GamesListDto;
 import com.stars.bigbang.dto.response.UserDto;
 import com.stars.bigbang.entity.GamesList;
@@ -78,10 +78,10 @@ public class AuthControllerTest {
 
     @Test
     public void registerTest_cas_nominal() {
-        ResponseEntity<AuthResponseDto> response = register(USERNAME, EMAIL, PASSWORD);
+        ResponseEntity<AuthResult> response = register(USERNAME, EMAIL, PASSWORD);
 
         assertEquals(HttpStatus.CREATED, response.getStatusCode());
-        AuthResponseDto body = response.getBody();
+        AuthResult body = response.getBody();
         assertNotNull(body);
         assertNotNull(body.token());
         assertFalse(body.token().isBlank());
@@ -98,7 +98,7 @@ public class AuthControllerTest {
 
     @Test
     public void registerTest_email_normalise_en_minuscules() {
-        ResponseEntity<AuthResponseDto> response = register(USERNAME, "TeSt@TeSt.CoM", PASSWORD);
+        ResponseEntity<AuthResult> response = register(USERNAME, "TeSt@TeSt.CoM", PASSWORD);
 
         assertEquals(HttpStatus.CREATED, response.getStatusCode());
         assertEquals(EMAIL, response.getBody().user().email());
@@ -165,11 +165,11 @@ public class AuthControllerTest {
     public void loginTest_cas_nominal() {
         register(USERNAME, EMAIL, PASSWORD);
 
-        ResponseEntity<AuthResponseDto> response = restTemplate.postForEntity(API_LOGIN,
-                new LoginRequestDto(EMAIL, PASSWORD), AuthResponseDto.class);
+        ResponseEntity<AuthResult> response = restTemplate.postForEntity(API_LOGIN,
+                new LoginRequestDto(EMAIL, PASSWORD), AuthResult.class);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
-        AuthResponseDto body = response.getBody();
+        AuthResult body = response.getBody();
         assertNotNull(body.token());
         assertEquals(EMAIL, body.user().email());
         assertEquals(USERNAME, body.user().username());
@@ -180,8 +180,8 @@ public class AuthControllerTest {
     public void loginTest_email_insensible_a_la_casse() {
         register(USERNAME, EMAIL, PASSWORD);
 
-        ResponseEntity<AuthResponseDto> response = restTemplate.postForEntity(API_LOGIN,
-                new LoginRequestDto("TEST@test.COM", PASSWORD), AuthResponseDto.class);
+        ResponseEntity<AuthResult> response = restTemplate.postForEntity(API_LOGIN,
+                new LoginRequestDto("TEST@test.COM", PASSWORD), AuthResult.class);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
     }
@@ -292,10 +292,10 @@ public class AuthControllerTest {
 
     @Test
     public void guestTest_cas_nominal() {
-        ResponseEntity<AuthResponseDto> response = guest();
+        ResponseEntity<AuthResult> response = guest();
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
-        AuthResponseDto body = response.getBody();
+        AuthResult body = response.getBody();
         assertNotNull(body);
         assertFalse(body.token().isBlank());
         assertTrue(body.user().guest());
@@ -317,7 +317,7 @@ public class AuthControllerTest {
 
     @Test
     public void guestTest_le_token_permet_d_appeler_me() {
-        AuthResponseDto body = guest().getBody();
+        AuthResult body = guest().getBody();
 
         ResponseEntity<UserDto> response = me("Bearer " + body.token(), UserDto.class);
 
@@ -338,14 +338,14 @@ public class AuthControllerTest {
 
     @Test
     public void registerTest_invite_devient_un_vrai_compte_et_garde_ses_listes() {
-        AuthResponseDto guest = guest().getBody();
+        AuthResult guest = guest().getBody();
         User guestUser = userRepository.findByEmail(guest.user().email()).orElseThrow();
         createGamesList(guestUser, "Liste de l'invité");
 
-        ResponseEntity<AuthResponseDto> response = register(USERNAME, "TeSt@TeSt.CoM", PASSWORD, guest.token());
+        ResponseEntity<AuthResult> response = register(USERNAME, "TeSt@TeSt.CoM", PASSWORD, guest.token());
 
         assertEquals(HttpStatus.CREATED, response.getStatusCode());
-        AuthResponseDto body = response.getBody();
+        AuthResult body = response.getBody();
         assertEquals(EMAIL, body.user().email());
         assertEquals(USERNAME, body.user().username());
         assertFalse(body.user().guest());
@@ -367,13 +367,13 @@ public class AuthControllerTest {
         assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer " + guest.token(), Map.class).getStatusCode());
         // et on peut se reconnecter normalement avec les nouveaux identifiants
         assertEquals(HttpStatus.OK, restTemplate.postForEntity(API_LOGIN,
-                new LoginRequestDto(EMAIL, PASSWORD), AuthResponseDto.class).getStatusCode());
+                new LoginRequestDto(EMAIL, PASSWORD), AuthResult.class).getStatusCode());
     }
 
     @Test
     public void registerTest_invite_cas_email_existant() {
         register("test1", EMAIL, PASSWORD);
-        AuthResponseDto guest = guest().getBody();
+        AuthResult guest = guest().getBody();
 
         ResponseEntity<Map> response = restTemplate.postForEntity(API_REGISTER,
                 withToken(new RegisterRequestDto("test2", "TEST@test.com", PASSWORD), guest.token()), Map.class);
@@ -405,12 +405,12 @@ public class AuthControllerTest {
         register(USERNAME, EMAIL, PASSWORD);
         User account = userRepository.findByEmail(EMAIL).orElseThrow();
         createGamesList(account, "Liste du compte", 1);
-        AuthResponseDto guest = guest().getBody();
+        AuthResult guest = guest().getBody();
         User guestUser = userRepository.findByEmail(guest.user().email()).orElseThrow();
         createGamesList(guestUser, "Invité 1", 1);
         createGamesList(guestUser, "Invité 2", 2);
 
-        ResponseEntity<AuthResponseDto> response = login(EMAIL, PASSWORD, guest.token());
+        ResponseEntity<AuthResult> response = login(EMAIL, PASSWORD, guest.token());
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals(EMAIL, response.getBody().user().email());
@@ -437,13 +437,13 @@ public class AuthControllerTest {
         User account = userRepository.findByEmail(EMAIL).orElseThrow();
         createGamesList(account, "Compte 1", 1);
         createGamesList(account, "Compte 2", 2);
-        AuthResponseDto guest = guest().getBody();
+        AuthResult guest = guest().getBody();
         User guestUser = userRepository.findByEmail(guest.user().email()).orElseThrow();
         // l'invité a supprimé sa liste en position 2 : il reste un trou
         createGamesList(guestUser, "Invité 3", 3);
         createGamesList(guestUser, "Invité 1", 1);
 
-        ResponseEntity<AuthResponseDto> response = login(EMAIL, PASSWORD, guest.token());
+        ResponseEntity<AuthResult> response = login(EMAIL, PASSWORD, guest.token());
 
         // les positions sont décalées (pas renumérotées) : 1 -> 3, 3 -> 5 ; l'ordre de l'invité est conservé
         GamesListDto[] lists = getGamesLists(response.getBody().token()).getBody();
@@ -459,9 +459,9 @@ public class AuthControllerTest {
     @Test
     public void loginTest_invite_sans_liste_est_supprime() {
         register(USERNAME, EMAIL, PASSWORD);
-        AuthResponseDto guest = guest().getBody();
+        AuthResult guest = guest().getBody();
 
-        ResponseEntity<AuthResponseDto> response = login(EMAIL, PASSWORD, guest.token());
+        ResponseEntity<AuthResult> response = login(EMAIL, PASSWORD, guest.token());
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertTrue(userRepository.findByEmail(guest.user().email()).isEmpty());
@@ -473,7 +473,7 @@ public class AuthControllerTest {
         register(USERNAME, EMAIL, PASSWORD);
         User account = userRepository.findByEmail(EMAIL).orElseThrow();
         createGamesList(account, "Liste du compte", 1);
-        AuthResponseDto guest = guest().getBody();
+        AuthResult guest = guest().getBody();
         User guestUser = userRepository.findByEmail(guest.user().email()).orElseThrow();
         createGamesList(guestUser, "Invité 1", 1);
         createGamesList(guestUser, "Invité 2", 2);
@@ -503,7 +503,7 @@ public class AuthControllerTest {
         String otherToken = login("autre@test.com", PASSWORD, null).getBody().token();
         register(USERNAME, EMAIL, PASSWORD);
 
-        ResponseEntity<AuthResponseDto> response = login(EMAIL, PASSWORD, otherToken);
+        ResponseEntity<AuthResult> response = login(EMAIL, PASSWORD, otherToken);
 
         // seul un invité est fusionné : un vrai compte garde ses listes et n'est pas supprimé
         assertEquals(HttpStatus.OK, response.getStatusCode());
@@ -583,7 +583,7 @@ public class AuthControllerTest {
 
     @Test
     public void logoutTest_invite_est_refuse() {
-        AuthResponseDto guest = guest().getBody();
+        AuthResult guest = guest().getBody();
 
         ResponseEntity<Map> response = restTemplate.exchange(API_LOGOUT, HttpMethod.POST,
                 withToken(null, guest.token()), Map.class);
@@ -649,10 +649,10 @@ public class AuthControllerTest {
     }
 
     /** Connexion, avec le token d'un utilisateur déjà connecté (invité ou non) si {@code token} n'est pas null. */
-    private ResponseEntity<AuthResponseDto> login(String email, String password, String token) {
+    private ResponseEntity<AuthResult> login(String email, String password, String token) {
         LoginRequestDto body = new LoginRequestDto(email, password);
         return restTemplate.postForEntity(API_LOGIN, token == null ? new HttpEntity<>(body) : withToken(body, token),
-                AuthResponseDto.class);
+                AuthResult.class);
     }
 
     private void createGamesList(User user, String name) {
@@ -680,18 +680,18 @@ public class AuthControllerTest {
         return new HttpEntity<>(body, headers);
     }
 
-    private ResponseEntity<AuthResponseDto> register(String username, String email, String password, String token) {
+    private ResponseEntity<AuthResult> register(String username, String email, String password, String token) {
         return restTemplate.postForEntity(API_REGISTER,
-                withToken(new RegisterRequestDto(username, email, password), token), AuthResponseDto.class);
+                withToken(new RegisterRequestDto(username, email, password), token), AuthResult.class);
     }
 
-    private ResponseEntity<AuthResponseDto> guest() {
-        return restTemplate.postForEntity(API_GUEST, null, AuthResponseDto.class);
+    private ResponseEntity<AuthResult> guest() {
+        return restTemplate.postForEntity(API_GUEST, null, AuthResult.class);
     }
 
-    private ResponseEntity<AuthResponseDto> register(String username, String email, String password) {
+    private ResponseEntity<AuthResult> register(String username, String email, String password) {
         return restTemplate.postForEntity(API_REGISTER,
-                new RegisterRequestDto(username, email, password), AuthResponseDto.class);
+                new RegisterRequestDto(username, email, password), AuthResult.class);
     }
 
     private <T> ResponseEntity<T> me(String authorizationHeader, Class<T> responseType) {

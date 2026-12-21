@@ -1,6 +1,6 @@
 package com.stars.bigbang.controller;
 
-import com.stars.bigbang.dto.response.AuthResponseDto;
+import com.stars.bigbang.dto.AuthResult;
 import com.stars.bigbang.dto.response.GamesListDto;
 import com.stars.bigbang.repository.GamesListRepository;
 import com.stars.bigbang.repository.GamesRepository;
@@ -235,7 +235,7 @@ public class JeuxRestControllerTest {
     // ---------- outils ----------
 
     private String newGuestToken() {
-        AuthResponseDto guest = restTemplate.postForEntity("/api/auth/guest", null, AuthResponseDto.class).getBody();
+        AuthResult guest = restTemplate.postForEntity("/api/auth/guest", null, AuthResult.class).getBody();
         assertNotNull(guest);
         return guest.token();
     }
