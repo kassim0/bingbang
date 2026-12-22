@@ -1,37 +1,48 @@
 package com.stars.bigbang.security;
 
-import lombok.AllArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseCookie;
+import org.springframework.stereotype.Component;
 
-@AllArgsConstructor
+import java.util.concurrent.TimeUnit;
+
+
+@Component
 public class AuthCookieFactory {
 
-    private final static int max400Jours = 34560000;
-    private final static int max30Jours = 2592000;
+    private final long expirationMs;
+    private final long expirationGuestMs;
     private final static String TOKEN_BINGBANG = "token_bingbang";
-    private final JwtService jwtService;
 
-
-    public ResponseCookie newGuestCookie(String email, int tokenVersion){
-        String token = jwtService.generateGuestToken(email, tokenVersion);
-        return ResponseCookie.from(TOKEN_BINGBANG,token)
-                .httpOnly(true)
-                .secure(true)
-                .maxAge(max400Jours)
-                .sameSite("Lax")
-                .path("/api")
-                .build();
+    public AuthCookieFactory(
+            @Value("${jwt.expiration-ms}") long expirationMs,
+            @Value("${jwt.expiration-guest-ms}") long expirationGuestMs
+    ){
+        this.expirationMs = TimeUnit.MILLISECONDS.toSeconds(expirationMs);
+        this.expirationGuestMs = TimeUnit.MILLISECONDS.toSeconds(expirationGuestMs);
     }
 
-    public ResponseCookie newCookie(String email, int tokenVersion){
-        String token = jwtService.generateToken(email, tokenVersion);
+
+    public String newGuestCookie(String token){
         return ResponseCookie.from(TOKEN_BINGBANG,token)
                 .httpOnly(true)
                 .secure(true)
-                .maxAge(max30Jours)
+                .maxAge(expirationGuestMs)
                 .sameSite("Lax")
                 .path("/api")
-                .build();
+                .build()
+                .toString();
+    }
+
+    public String newCookie(String token){
+        return ResponseCookie.from(TOKEN_BINGBANG,token)
+                .httpOnly(true)
+                .secure(true)
+                .maxAge(expirationMs)
+                .sameSite("Lax")
+                .path("/api")
+                .build()
+                .toString();
     }
 
     public ResponseCookie deleteCookie(ResponseCookie cookie){

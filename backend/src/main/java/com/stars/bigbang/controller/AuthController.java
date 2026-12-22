@@ -6,6 +6,7 @@ import com.stars.bigbang.dto.payload.RegisterRequestDto;
 import com.stars.bigbang.dto.AuthResult;
 import com.stars.bigbang.dto.response.UserDto;
 import com.stars.bigbang.exception.TooManyRequestsException;
+import com.stars.bigbang.security.AuthCookieFactory;
 import com.stars.bigbang.security.RateLimiter;
 import com.stars.bigbang.security.UserPrincipal;
 import com.stars.bigbang.service.AuthService;
@@ -25,6 +26,7 @@ public class AuthController {
 
     private final AuthService authService;
     private final RateLimiter rateLimiter;
+    private final AuthCookieFactory authCookieFactory;
 
     @PostMapping(value = "/register")
     public ResponseEntity<AuthResult> register(HttpServletRequest request,
@@ -37,8 +39,13 @@ public class AuthController {
     @PostMapping(value = "/login")
     public ResponseEntity<UserDto> login(@Valid @RequestBody LoginRequestDto loginRequestDto,
                                             @AuthenticationPrincipal UserPrincipal userPrincipal) {
+
         AuthResult authResult = authService.login(loginRequestDto,userPrincipal);
-        return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE,authResult.token()).body(authResult.user());
+        String cookie = authResult.user().guest()
+                ? authCookieFactory.newGuestCookie(authResult.token())
+                :authCookieFactory.newCookie(authResult.token());
+
+        return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE,cookie).body(authResult.user());
     }
 
     @GetMapping(value = "/me")
