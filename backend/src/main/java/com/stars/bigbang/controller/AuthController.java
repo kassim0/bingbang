@@ -29,11 +29,13 @@ public class AuthController {
     private final AuthCookieFactory authCookieFactory;
 
     @PostMapping(value = "/register")
-    public ResponseEntity<AuthResult> register(HttpServletRequest request,
+    public ResponseEntity<UserDto> register(HttpServletRequest request,
                                                @Valid @RequestBody RegisterRequestDto registerRequestDto,
                                                @AuthenticationPrincipal UserPrincipal userPrincipal) {
         assertRateLimit("register "+request.getRemoteAddr());
-        return ResponseEntity.status(HttpStatus.CREATED).body(authService.createAccount(registerRequestDto,userPrincipal));
+        AuthResult authResult = authService.createAccount(registerRequestDto,userPrincipal);
+        String cookie = cookieAccordingUser(authResult);
+        return ResponseEntity.status(HttpStatus.CREATED).header(HttpHeaders.SET_COOKIE,cookie).body(authResult.user());
     }
 
     @PostMapping(value = "/login")
@@ -41,10 +43,7 @@ public class AuthController {
                                             @AuthenticationPrincipal UserPrincipal userPrincipal) {
 
         AuthResult authResult = authService.login(loginRequestDto,userPrincipal);
-        String cookie = authResult.user().guest()
-                ? authCookieFactory.newGuestCookie(authResult.token())
-                :authCookieFactory.newCookie(authResult.token());
-
+        String cookie = cookieAccordingUser(authResult);
         return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE,cookie).body(authResult.user());
     }
 
@@ -54,15 +53,18 @@ public class AuthController {
     }
 
     @PostMapping(value="/guest")
-    public ResponseEntity<AuthResult> guest(HttpServletRequest request) {
+    public ResponseEntity<UserDto> guest(HttpServletRequest request) {
         assertRateLimit("guest "+request.getRemoteAddr());
-        return ResponseEntity.ok(authService.generateGuestUser());
+
+        AuthResult authResult =authService.generateGuestUser();
+        String cookie = cookieAccordingUser(authResult);
+        return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE,cookie).body(authResult.user());
     }
 
     @PostMapping(value="/logout")
     public ResponseEntity<Void> logout(@AuthenticationPrincipal UserPrincipal userPrincipal) {
         authService.logout(userPrincipal);
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE,authCookieFactory.deleteCookie()).build();
     }
 
     private void assertRateLimit(String key) {
@@ -71,5 +73,11 @@ public class AuthController {
         if (!rateLimiterResult.allowed()) {
             throw new TooManyRequestsException(rateLimiterResult.retryAfterSeconds());
         }
+    }
+
+    private String cookieAccordingUser(AuthResult authResult) {
+        return authResult.user().guest()
+                ? authCookieFactory.newGuestCookie(authResult.token())
+                :authCookieFactory.newCookie(authResult.token());
     }
 }

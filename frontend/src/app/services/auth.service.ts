@@ -1,5 +1,5 @@
 import {HttpClient} from "@angular/common/http";
-import {AuthResponse, LoginRequest, RegisterRequest, User} from "../models/user.model";
+import {LoginRequest, RegisterRequest, User} from "../models/user.model";
 import {Inject, Injectable, PLATFORM_ID, signal} from "@angular/core";
 import {finalize, tap} from "rxjs";
 import {isPlatformBrowser} from "@angular/common";
@@ -29,38 +29,35 @@ export class AuthService{
   public connectedUser = signal<User|null>(null);
 
   register(registerRequest:RegisterRequest){
-    return this.http.post<AuthResponse>(`${this.base}/register`, registerRequest).pipe(
-      tap(response=>this.connectUser(response.user,response.token))
+    return this.http.post<User>(`${this.base}/register`, registerRequest).pipe(
+      tap(user=>this.connectUser(user))
     );
   }
 
   login(loginRequest:LoginRequest){
-    return this.http.post<AuthResponse>(`${this.base}/login`, loginRequest).pipe(
-      tap(response=>this.connectUser(response.user,response.token))
+    return this.http.post<User>(`${this.base}/login`, loginRequest).pipe(
+      tap(user=>this.connectUser(user))
     );
   }
 
   private getMe(){
     return this.http.get<User>(`${this.base}/me`).pipe(
-      tap(response=>{this.connectUser(response)})
+      tap(user=>{this.connectUser(user)})
     );
   }
 
   public guest(){
-    return this.http.post<AuthResponse>(`${this.base}/guest`,'').pipe(
-      tap(response=>{
+    return this.http.post<User>(`${this.base}/guest`,'').pipe(
+      tap(user=>{
         if (this.connectedUser()===null){
-          this.connectUser(response.user,response.token)
+          this.connectUser(user)
         }
       })
     );
   }
 
-  connectUser(user:User,token?:string){
+  connectUser(user:User){
     this.connectedUser.set(user);
-    if(token && isPlatformBrowser(this.platformId)){
-      localStorage.setItem('token', token);
-    }
   }
 
   clearSession(){

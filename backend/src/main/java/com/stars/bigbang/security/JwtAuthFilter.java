@@ -4,6 +4,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +15,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.WebUtils;
 
 import java.io.IOException;
 
@@ -25,15 +27,17 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private final UserPrincipalService userPrincipalService;
 
     private static final String BEARER = "Bearer ";
+    private static final String TOKEN_BINGBANG = "token_bingbang";
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain) throws ServletException, IOException {
         String headerAuth = request.getHeader(HttpHeaders.AUTHORIZATION);
-        if(headerAuth == null || !headerAuth.startsWith(BEARER)) {
+        Cookie cookie = WebUtils.getCookie(request, TOKEN_BINGBANG);
+        if(cookie == null) {
             filterChain.doFilter(request, response);
             return;
         }
-        String token = headerAuth.substring(BEARER.length());
+        String token = cookie.getValue();
         try {
             Claims claims = jwtService.extractClaims(token);
             String email = claims.getSubject();
