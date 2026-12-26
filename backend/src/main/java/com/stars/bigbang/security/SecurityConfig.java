@@ -8,10 +8,11 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
-import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.web.cors.CorsConfigurationSource;
 
 @Configuration
@@ -30,7 +31,14 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
-                .csrf(AbstractHttpConfigurer::disable)
+                // SEC-06 : le token est dans un cookie, que le navigateur envoie tout seul, même pour une requête
+                // déclenchée par un autre site. On réactive donc la protection CSRF (double-submit cookie) :
+                // Spring pose le cookie XSRF-TOKEN, Angular le recopie dans l'en-tête X-XSRF-TOKEN.
+                .csrf(csrf -> csrf
+                        .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse()) // pièce 1 : Angular doit pouvoir lire le cookie
+                        .csrfTokenRequestHandler(new SpaCsrfTokenRequestHandler())          // pièce 2 : accepter la valeur brute du cookie
+                )
+                .addFilterAfter(new CsrfCookieFilter(), BasicAuthenticationFilter.class)    // pièce 3 : poser le cookie dès la 1re réponse
                 .cors(cors-> cors.configurationSource(corsConfigurationSource))
                 .sessionManagement(session->session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth->auth
