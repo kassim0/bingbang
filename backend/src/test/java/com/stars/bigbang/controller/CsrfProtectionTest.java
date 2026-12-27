@@ -14,7 +14,6 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -37,9 +36,9 @@ public class CsrfProtectionTest {
     private static final String API_GUEST = "/api/auth/guest";
     private static final String API_NEW_GAMES_LIST = "/api/game/newGamesList";
 
-    private static final String XSRF_COOKIE = "XSRF-TOKEN";
-    private static final String XSRF_HEADER = "X-XSRF-TOKEN";
-    private static final String TOKEN_COOKIE = "token_bingbang";
+    private static final String XSRF_COOKIE = AuthCookies.XSRF_COOKIE;
+    private static final String XSRF_HEADER = AuthCookies.XSRF_HEADER;
+    private static final String TOKEN_COOKIE = AuthCookies.TOKEN_COOKIE;
 
     @Autowired
     private TestRestTemplate restTemplate;
@@ -136,6 +135,29 @@ public class CsrfProtectionTest {
         assertEquals(1, gamesListRepository.count());
     }
 
+    /**
+     * Le bug trouvé par les e2e : avec un JWT, chaque requête connectée est une « nouvelle authentification »,
+     * et Spring effaçait alors le cookie XSRF-TOKEN. Le POST suivant d'Angular partait sans en-tête : 403.
+     */
+    @Test
+    public void une_requete_connectee_n_efface_pas_le_cookie_xsrf() {
+        String xsrf = fetchXsrfToken();
+        String token = createGuestAndGetToken(xsrf);
+
+        ResponseEntity<String> response = restTemplate.exchange(API_ME, HttpMethod.GET,
+                new HttpEntity<>(null, csrfHeaders(xsrf, xsrf, token)), String.class);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        String setCookie = setCookieHeader(response, XSRF_COOKIE);
+        assertTrue(setCookie == null || !setCookie.contains("Max-Age=0"),
+                "le cookie XSRF-TOKEN ne doit pas être effacé : " + setCookie);
+
+        // et le jeton d'origine marche toujours pour le POST suivant
+        ResponseEntity<String> post = restTemplate.exchange(API_NEW_GAMES_LIST, HttpMethod.PUT,
+                new HttpEntity<>(new NewGamesListDto("après un GET", null), csrfHeaders(xsrf, xsrf, token)), String.class);
+        assertEquals(HttpStatus.OK, post.getStatusCode());
+    }
+
     /** Les GET ne modifient rien : ils ne demandent pas de jeton CSRF. */
     @Test
     public void get_authentifie_sans_en_tete_csrf_est_accepte() {
@@ -180,18 +202,10 @@ public class CsrfProtectionTest {
     }
 
     private static String setCookieHeader(ResponseEntity<?> response, String name) {
-        List<String> setCookies = response.getHeaders().get(HttpHeaders.SET_COOKIE);
-        if (setCookies == null) {
-            return null;
-        }
-        return setCookies.stream().filter(c -> c.startsWith(name + "=")).findFirst().orElse(null);
+        return AuthCookies.setCookie(response, name);
     }
 
     private static String cookieValue(ResponseEntity<?> response, String name) {
-        String setCookie = setCookieHeader(response, name);
-        if (setCookie == null) {
-            return null;
-        }
-        return setCookie.substring(name.length() + 1).split(";", 2)[0];
+        return AuthCookies.cookieValue(response, name);
     }
 }

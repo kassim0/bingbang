@@ -106,7 +106,8 @@ class AuthRateLimitTest {
     }
 
     private static MockHttpServletRequestBuilder from(String ip, MockHttpServletRequestBuilder builder) {
-        return builder.with(request -> {
+        // SEC-06 : sans jeton CSRF, Spring répondrait 403 avant même d'atteindre le limiteur
+        return AuthCookies.withCsrf(builder).with(request -> {
             request.setRemoteAddr(ip);
             return request;
         });

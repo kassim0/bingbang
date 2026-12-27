@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {APIRequestContext, expect, Page} from '@playwright/test';
+import {APIRequestContext, expect, Page, request as playwrightRequest, test} from '@playwright/test';
 
 export interface TestAccount {
   username: string;
@@ -35,9 +35,54 @@ export async function waitForGuest(page: Page): Promise<void> {
   await expect(page.getByTestId('guest-label')).toBeVisible();
 }
 
-/** Token stocké par l'app dans le navigateur (null si aucun). */
+/** Nom du cookie HttpOnly qui porte le token (SEC-06). */
+export const TOKEN_COOKIE = 'token_bingbang';
+
+/**
+ * Token rangé dans le navigateur (null si aucun).
+ * Depuis SEC-06, c'est un cookie HttpOnly : le JavaScript de la page ne peut pas le lire,
+ * mais Playwright, lui, voit tous les cookies du navigateur.
+ */
 export async function storedToken(page: Page): Promise<string | null> {
-  return page.evaluate(() => localStorage.getItem('token'));
+  const cookies = await page.context().cookies();
+  return cookies.find(cookie => cookie.name === TOKEN_COOKIE)?.value ?? null;
+}
+
+/** Remet un token dans le navigateur, comme le ferait quelqu'un qui l'aurait copié. */
+export async function setStoredToken(page: Page, token: string): Promise<void> {
+  await page.context().addCookies([{
+    name: TOKEN_COOKIE, value: token, domain: 'localhost', path: '/api',
+    httpOnly: true, secure: true, sameSite: 'Lax',
+  }]);
+}
+
+/**
+ * En-tête CSRF à joindre aux POST, PUT et DELETE faits directement par l'API.
+ * Dans l'app, Angular le fait tout seul ; ici on recopie nous-mêmes le cookie XSRF-TOKEN
+ * (récupéré au besoin par un premier GET) dans l'en-tête X-XSRF-TOKEN.
+ */
+export async function csrfHeaders(request: APIRequestContext): Promise<Record<string, string>> {
+  let xsrf = await apiCookie(request, 'XSRF-TOKEN');
+  if (!xsrf) {
+    await request.get('/api/auth/me');
+    xsrf = await apiCookie(request, 'XSRF-TOKEN');
+  }
+  expect(xsrf, 'le back doit poser le cookie XSRF-TOKEN').toBeTruthy();
+  return {'X-XSRF-TOKEN': xsrf!};
+}
+
+/** Valeur d'un cookie gardé par un client de l'API (null si aucun). */
+export async function apiCookie(request: APIRequestContext, name: string): Promise<string | null> {
+  const {cookies} = await request.storageState();
+  return cookies.find(cookie => cookie.name === name)?.value ?? null;
+}
+
+/**
+ * Un client de l'API à part, avec ses propres cookies : l'équivalent d'un autre navigateur.
+ * À fermer avec dispose() à la fin du test.
+ */
+export async function newApiClient(): Promise<APIRequestContext> {
+  return playwrightRequest.newContext({baseURL: test.info().project.use.baseURL});
 }
 
 /** Crée un compte depuis la popup d'authentification. */
@@ -49,20 +94,31 @@ export async function registerFromUi(page: Page, account: TestAccount): Promise<
   await page.getByTestId('register-submit').click();
 }
 
-/** Crée un compte directement via l'API, pour les tests dont la création de compte n'est pas le sujet. */
+/**
+ * Crée un compte directement via l'API, pour les tests dont la création de compte n'est pas le sujet.
+ * Passe par un client à part : le cookie du nouveau compte ne doit pas rester dans `request`,
+ * sinon un second register sur ce client serait refusé (« already connected »).
+ */
 export async function registerFromApi(request: APIRequestContext, account: TestAccount): Promise<void> {
-  const response = await request.post('/api/auth/register', {data: account});
-  expect(response.ok()).toBeTruthy();
+  const client = await newApiClient();
+  try {
+    const response = await client.post('/api/auth/register', {data: account, headers: await csrfHeaders(client)});
+    expect(response.ok()).toBeTruthy();
+  } finally {
+    await client.dispose();
+  }
 }
 
 /**
- * Crée un compte via l'API et retourne son token, pour appeler directement les routes protégées
- * (`Authorization: Bearer <token>`) sans passer par l'interface.
+ * Crée un compte via l'API et retourne un client connecté à ce compte : il garde le cookie du token,
+ * comme un navigateur, pour appeler directement les routes protégées sans passer par l'interface.
+ * À fermer avec dispose() à la fin du test.
  */
-export async function registerAndGetToken(request: APIRequestContext, account: TestAccount = newTestAccount()): Promise<string> {
-  const response = await request.post('/api/auth/register', {data: account});
+export async function newSignedInApiClient(account: TestAccount = newTestAccount()): Promise<APIRequestContext> {
+  const client = await newApiClient();
+  const response = await client.post('/api/auth/register', {data: account, headers: await csrfHeaders(client)});
   expect(response.ok()).toBeTruthy();
-  return (await response.json()).token;
+  return client;
 }
 
 /**

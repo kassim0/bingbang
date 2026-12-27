@@ -1,6 +1,6 @@
 import {test, expect} from '@playwright/test';
-import {createGamesList, gamesListCard, newTestAccount, openLoginForm, registerFromApi, registerFromUi, storedToken,
-  submitLoginForm, waitForGuest} from './helpers';
+import {apiCookie, createGamesList, csrfHeaders, gamesListCard, newTestAccount, openLoginForm, registerFromApi, registerFromUi,
+  storedToken, submitLoginForm, TOKEN_COOKIE, waitForGuest} from './helpers';
 
 /** Phase 3 : un visiteur sans compte devient automatiquement un invité, qui peut déjà créer des listes. */
 
@@ -133,24 +133,36 @@ test.describe('guest account in the interface', () => {
 });
 
 test.describe('guest API', () => {
+  // Depuis SEC-06, le body ne contient que l'utilisateur : le token arrive dans un cookie HttpOnly,
+  // que le client de l'API garde et renvoie tout seul, comme un navigateur.
   test('creates a guest account with a token usable on /me', async ({request}) => {
-    const response = await request.post('/api/auth/guest');
+    const response = await request.post('/api/auth/guest', {headers: await csrfHeaders(request)});
     expect(response.ok()).toBeTruthy();
-    const {token, user} = await response.json();
+    const user = await response.json();
     expect(user.guest).toBe(true);
     expect(user.email).toMatch(/@bingbang\.invalid$/);
+    expect(user.token).toBeUndefined();
+    expect(await apiCookie(request, TOKEN_COOKIE)).toBeTruthy();
 
-    const me = await request.get('/api/auth/me', {headers: {Authorization: `Bearer ${token}`}});
+    const me = await request.get('/api/auth/me');
 
     expect(me.ok()).toBeTruthy();
     expect((await me.json()).guest).toBe(true);
   });
 
   test('creates a different account on each call', async ({request}) => {
-    const first = await (await request.post('/api/auth/guest')).json();
-    const second = await (await request.post('/api/auth/guest')).json();
+    const first = await (await request.post('/api/auth/guest', {headers: await csrfHeaders(request)})).json();
+    const firstToken = await apiCookie(request, TOKEN_COOKIE);
+    const second = await (await request.post('/api/auth/guest', {headers: await csrfHeaders(request)})).json();
+    const secondToken = await apiCookie(request, TOKEN_COOKIE);
 
-    expect(first.user.email).not.toBe(second.user.email);
-    expect(first.token).not.toBe(second.token);
+    expect(first.email).not.toBe(second.email);
+    expect(firstToken).not.toBe(secondToken);
+  });
+
+  test('refuses to create a guest without the CSRF header (403)', async ({request}) => {
+    const response = await request.post('/api/auth/guest');
+
+    expect(response.status()).toBe(403);
   });
 });

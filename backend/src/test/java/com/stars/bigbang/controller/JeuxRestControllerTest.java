@@ -1,6 +1,5 @@
 package com.stars.bigbang.controller;
 
-import com.stars.bigbang.dto.AuthResult;
 import com.stars.bigbang.dto.response.GamesListDto;
 import com.stars.bigbang.repository.GamesListRepository;
 import com.stars.bigbang.repository.GamesRepository;
@@ -10,8 +9,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -76,7 +73,7 @@ public class JeuxRestControllerTest {
     @Test
     public void createTest_sans_token_est_refuse() {
         ResponseEntity<Map> response = restTemplate.exchange(API_NEW, HttpMethod.PUT,
-                new HttpEntity<>(Map.of("name", "Mes jeux", "games", List.of())), Map.class);
+                AuthCookies.entity(Map.of("name", "Mes jeux", "games", List.of()), null), Map.class);
 
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
         assertEquals(0, gamesListRepository.count());
@@ -235,9 +232,10 @@ public class JeuxRestControllerTest {
     // ---------- outils ----------
 
     private String newGuestToken() {
-        AuthResult guest = restTemplate.postForEntity("/api/auth/guest", null, AuthResult.class).getBody();
-        assertNotNull(guest);
-        return guest.token();
+        ResponseEntity<Map> guest = restTemplate.exchange("/api/auth/guest", HttpMethod.POST, AuthCookies.entity(null, null), Map.class);
+        String token = AuthCookies.tokenFrom(guest);
+        assertNotNull(token, "POST /guest doit poser le cookie du token");
+        return token;
     }
 
     /** Un jeu tel que le navigateur le renvoie après une recherche. HashMap pour pouvoir le modifier dans un test. */
@@ -274,8 +272,7 @@ public class JeuxRestControllerTest {
     }
 
     private <T> ResponseEntity<T> exchange(String url, HttpMethod method, String token, Object body, Class<T> responseType) {
-        HttpHeaders headers = new HttpHeaders();
-        headers.setBearerAuth(token);
-        return restTemplate.exchange(url, method, new HttpEntity<>(body, headers), responseType);
+        // SEC-06 : le token dans le cookie, plus le jeton CSRF, comme le navigateur avec Angular
+        return restTemplate.exchange(url, method, AuthCookies.entity(body, token), responseType);
     }
 }

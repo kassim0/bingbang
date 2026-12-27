@@ -1,5 +1,22 @@
 import {test, expect} from '@playwright/test';
-import {newTestAccount, openLoginForm, openRegisterForm, registerFromApi, registerFromUi, storedToken, submitLoginForm, waitForGuest} from './helpers';
+import {newTestAccount, openLoginForm, openRegisterForm, registerFromApi, registerFromUi, setStoredToken, storedToken,
+  submitLoginForm, TOKEN_COOKIE, waitForGuest} from './helpers';
+
+/** SEC-06 : le token est dans un cookie HttpOnly, hors de portée du JavaScript de la page. */
+test('the token cannot be read by the JavaScript of the page', async ({page}) => {
+  const account = newTestAccount();
+  await registerFromUi(page, account);
+  await expect(page.getByTestId('connected-username')).toContainText(account.username);
+  expect(await storedToken(page)).toBeTruthy();
+
+  const visibleToJavaScript = await page.evaluate(() => ({
+    cookies: document.cookie,
+    localStorageToken: localStorage.getItem('token'),
+  }));
+
+  expect(visibleToJavaScript.cookies).not.toContain(TOKEN_COOKIE);
+  expect(visibleToJavaScript.localStorageToken).toBeNull();
+});
 
 test('shows the username in the navbar after creating an account', async ({page}) => {
   const account = newTestAccount();
@@ -62,14 +79,14 @@ test('revokes the token on the server when logging out', async ({page, request})
   await expect(page.getByTestId('connected-username')).toBeHidden();
 
   // Le serveur refuse désormais l'ancien token (SEC-03), même s'il n'a pas expiré.
-  const me = await request.get('/api/auth/me', {headers: {Authorization: `Bearer ${oldToken}`}});
+  const me = await request.get('/api/auth/me', {headers: {Cookie: `${TOKEN_COOKIE}=${oldToken}`}});
   expect(me.status()).toBe(401);
 
   // Quelqu'un qui aurait copié le token ne peut pas s'en servir : l'app ne reconnecte pas le compte,
-  // et elle retire du navigateur le token refusé.
-  await page.evaluate(token => localStorage.setItem('token', token), oldToken!);
+  // et le token refusé est remplacé dans le navigateur.
+  await setStoredToken(page, oldToken!);
   await page.reload();
-  // Pas toBeNull : l'app enregistre aussitôt le token d'un nouvel invité à la place.
+  // Pas toBeNull : un nouvel invité est aussitôt créé, et son cookie remplace l'ancien.
   await expect.poll(() => storedToken(page)).not.toBe(oldToken);
   await expect(page.getByTestId('connected-username')).toBeHidden();
 });

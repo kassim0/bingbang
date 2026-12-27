@@ -11,6 +11,7 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.authentication.session.NullAuthenticatedSessionStrategy;
 import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -37,6 +38,10 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf
                         .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse()) // pièce 1 : Angular doit pouvoir lire le cookie
                         .csrfTokenRequestHandler(new SpaCsrfTokenRequestHandler())          // pièce 2 : accepter la valeur brute du cookie
+                        // Par défaut, Spring efface le jeton CSRF à chaque « nouvelle authentification ». Avec un JWT,
+                        // JwtAuthFilter authentifie CHAQUE requête : le cookie XSRF-TOKEN serait effacé à chaque
+                        // requête connectée, et le POST suivant d'Angular partirait sans en-tête (403).
+                        .sessionAuthenticationStrategy(new NullAuthenticatedSessionStrategy())
                 )
                 .addFilterAfter(new CsrfCookieFilter(), BasicAuthenticationFilter.class)    // pièce 3 : poser le cookie dès la 1re réponse
                 .cors(cors-> cors.configurationSource(corsConfigurationSource))

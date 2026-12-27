@@ -29,13 +29,26 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.Map;
+import java.util.Set;
 
+import static com.stars.bigbang.controller.AuthCookies.TOKEN_COOKIE;
+import static com.stars.bigbang.controller.AuthCookies.entity;
+import static com.stars.bigbang.controller.AuthCookies.headers;
+import static com.stars.bigbang.controller.AuthCookies.setCookie;
+import static com.stars.bigbang.controller.AuthCookies.tokenFrom;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Depuis SEC-06, le token voyage dans le cookie HttpOnly {@code token_bingbang}, et chaque requête qui modifie
+ * quelque chose doit porter le jeton CSRF : voir {@link AuthCookies}.
+ * <p>
+ * Les helpers {@link #register}, {@link #login} et {@link #guest} renvoient un {@link AuthResult} reconstruit
+ * à partir de la réponse : l'utilisateur vient du body, le token du cookie posé par {@code Set-Cookie}.
+ */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public class AuthControllerTest {
 
@@ -52,6 +65,8 @@ public class AuthControllerTest {
 
     @Value("${jwt.secret}")
     private String jwtSecret;
+    @Value("${jwt.expiration-ms}")
+    private long expirationMs;
 
     private static final String API_REGISTER = "/api/auth/register";
     private static final String API_LOGIN = "/api/auth/login";
@@ -109,7 +124,7 @@ public class AuthControllerTest {
     public void registerTest_token_utilisable_sur_me() {
         String token = register(USERNAME, EMAIL, PASSWORD).getBody().token();
 
-        ResponseEntity<UserDto> response = me("Bearer " + token, UserDto.class);
+        ResponseEntity<UserDto> response = me(token, UserDto.class);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals(EMAIL, response.getBody().email());
@@ -119,8 +134,7 @@ public class AuthControllerTest {
     public void registerTest_cas_email_existant() {
         register("test1", EMAIL, PASSWORD);
 
-        ResponseEntity<Map> response = restTemplate.postForEntity(API_REGISTER,
-                new RegisterRequestDto("test2", EMAIL, PASSWORD), Map.class);
+        ResponseEntity<Map> response = post(API_REGISTER, new RegisterRequestDto("test2", EMAIL, PASSWORD), null, Map.class);
 
         assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
         assertEquals("Email already in use", response.getBody().get("message"));
@@ -131,8 +145,7 @@ public class AuthControllerTest {
     public void registerTest_cas_email_existant_casse_differente() {
         register("test1", EMAIL, PASSWORD);
 
-        ResponseEntity<Map> response = restTemplate.postForEntity(API_REGISTER,
-                new RegisterRequestDto("test2", "TEST@TEST.COM", PASSWORD), Map.class);
+        ResponseEntity<Map> response = post(API_REGISTER, new RegisterRequestDto("test2", "TEST@TEST.COM", PASSWORD), null, Map.class);
 
         assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
     }
@@ -165,23 +178,21 @@ public class AuthControllerTest {
     public void loginTest_cas_nominal() {
         register(USERNAME, EMAIL, PASSWORD);
 
-        ResponseEntity<AuthResult> response = restTemplate.postForEntity(API_LOGIN,
-                new LoginRequestDto(EMAIL, PASSWORD), AuthResult.class);
+        ResponseEntity<AuthResult> response = login(EMAIL, PASSWORD, null);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         AuthResult body = response.getBody();
         assertNotNull(body.token());
         assertEquals(EMAIL, body.user().email());
         assertEquals(USERNAME, body.user().username());
-        assertEquals(HttpStatus.OK, me("Bearer " + body.token(), UserDto.class).getStatusCode());
+        assertEquals(HttpStatus.OK, me(body.token(), UserDto.class).getStatusCode());
     }
 
     @Test
     public void loginTest_email_insensible_a_la_casse() {
         register(USERNAME, EMAIL, PASSWORD);
 
-        ResponseEntity<AuthResult> response = restTemplate.postForEntity(API_LOGIN,
-                new LoginRequestDto("TEST@test.COM", PASSWORD), AuthResult.class);
+        ResponseEntity<AuthResult> response = login("TEST@test.COM", PASSWORD, null);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
     }
@@ -190,17 +201,16 @@ public class AuthControllerTest {
     public void loginTest_cas_mauvais_mot_de_passe() {
         register(USERNAME, EMAIL, PASSWORD);
 
-        ResponseEntity<Map> response = restTemplate.postForEntity(API_LOGIN,
-                new LoginRequestDto(EMAIL, "mauvaisMotDePasse"), Map.class);
+        ResponseEntity<Map> response = post(API_LOGIN, new LoginRequestDto(EMAIL, "mauvaisMotDePasse"), null, Map.class);
 
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
         assertEquals("wrong auth", response.getBody().get("message"));
+        assertEquals(null, setCookie(response, TOKEN_COOKIE), "un login refusé ne doit pas poser de cookie");
     }
 
     @Test
     public void loginTest_cas_email_inconnu() {
-        ResponseEntity<Map> response = restTemplate.postForEntity(API_LOGIN,
-                new LoginRequestDto("inconnu@test.com", PASSWORD), Map.class);
+        ResponseEntity<Map> response = post(API_LOGIN, new LoginRequestDto("inconnu@test.com", PASSWORD), null, Map.class);
 
         // même réponse que pour un mauvais mot de passe : on ne révèle pas si l'email existe
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
@@ -209,10 +219,65 @@ public class AuthControllerTest {
 
     @Test
     public void loginTest_cas_champs_vides() {
-        ResponseEntity<Map> response = restTemplate.postForEntity(API_LOGIN,
-                new LoginRequestDto("", ""), Map.class);
+        ResponseEntity<Map> response = post(API_LOGIN, new LoginRequestDto("", ""), null, Map.class);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+    }
+
+    // ---------- SEC-06 : le token dans un cookie HttpOnly ----------
+
+    @Test
+    public void cookieTest_login_pose_un_cookie_httponly() {
+        register(USERNAME, EMAIL, PASSWORD);
+
+        String cookie = setCookie(post(API_LOGIN, new LoginRequestDto(EMAIL, PASSWORD), null, Map.class), TOKEN_COOKIE);
+
+        assertTokenCookie(cookie);
+        // la durée du cookie suit celle du token (jwt.expiration-ms)
+        assertTrue(cookie.contains("Max-Age=" + expirationMs / 1000), cookie);
+    }
+
+    @Test
+    public void cookieTest_register_pose_un_cookie_httponly() {
+        String cookie = setCookie(post(API_REGISTER, new RegisterRequestDto(USERNAME, EMAIL, PASSWORD), null, Map.class), TOKEN_COOKIE);
+
+        assertTokenCookie(cookie);
+        assertTrue(cookie.contains("Max-Age=" + expirationMs / 1000), cookie);
+    }
+
+    @Test
+    public void cookieTest_guest_pose_un_cookie_httponly_plus_long_que_celui_d_un_compte() {
+        String cookie = setCookie(post(API_GUEST, null, null, Map.class), TOKEN_COOKIE);
+
+        assertTokenCookie(cookie);
+        // sans Max-Age, ce serait un cookie de session, effacé à la fermeture du navigateur : l'invité perdrait ses listes
+        assertTrue(maxAge(cookie) > expirationMs / 1000, cookie);
+    }
+
+    /** Le token ne doit plus jamais passer par le body : le JavaScript de la page ne doit pas pouvoir le lire. */
+    @Test
+    public void cookieTest_le_body_ne_contient_pas_le_token() {
+        Set<String> userFields = Set.of("email", "username", "guest");
+
+        ResponseEntity<Map> register = post(API_REGISTER, new RegisterRequestDto(USERNAME, EMAIL, PASSWORD), null, Map.class);
+        ResponseEntity<Map> login = post(API_LOGIN, new LoginRequestDto(EMAIL, PASSWORD), null, Map.class);
+        ResponseEntity<Map> guest = post(API_GUEST, null, null, Map.class);
+
+        assertEquals(userFields, register.getBody().keySet());
+        assertEquals(userFields, login.getBody().keySet());
+        assertEquals(userFields, guest.getBody().keySet());
+    }
+
+    /** Décision 2 de SEC-06 : pas de transition, l'en-tête Authorization n'est plus lu. */
+    @Test
+    public void cookieTest_un_token_valide_en_bearer_n_est_plus_accepte() {
+        String token = register(USERNAME, EMAIL, PASSWORD).getBody().token();
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(token);
+
+        ResponseEntity<Map> response = restTemplate.exchange(API_ME, HttpMethod.GET, new HttpEntity<>(headers), Map.class);
+
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
     }
 
     // ---------- GET /api/auth/me ----------
@@ -221,7 +286,7 @@ public class AuthControllerTest {
     public void meTest_cas_nominal() {
         String token = register(USERNAME, EMAIL, PASSWORD).getBody().token();
 
-        ResponseEntity<UserDto> response = me("Bearer " + token, UserDto.class);
+        ResponseEntity<UserDto> response = me(token, UserDto.class);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals(EMAIL, response.getBody().email());
@@ -241,36 +306,29 @@ public class AuthControllerTest {
 
     @Test
     public void meTest_cas_token_invalide() {
-        assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer abc", Map.class).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me("abc", Map.class).getStatusCode());
     }
 
     @Test
     public void meTest_cas_token_vide() {
-        assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer ", Map.class).getStatusCode());
-    }
-
-    @Test
-    public void meTest_cas_sans_prefixe_bearer() {
-        String token = register(USERNAME, EMAIL, PASSWORD).getBody().token();
-
-        assertEquals(HttpStatus.UNAUTHORIZED, me(token, Map.class).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me("", Map.class).getStatusCode());
     }
 
     @Test
     public void meTest_cas_token_expire() {
         register(USERNAME, EMAIL, PASSWORD);
-        String expiredToken = new JwtService(jwtSecret, -1000,0).generateToken(EMAIL, 0);
+        String expiredToken = new JwtService(jwtSecret, -1000, 0).generateToken(EMAIL, 0);
 
-        assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer " + expiredToken, Map.class).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me(expiredToken, Map.class).getStatusCode());
     }
 
     @Test
     public void meTest_cas_token_signe_avec_une_autre_cle() {
         register(USERNAME, EMAIL, PASSWORD);
-        String forgedToken = new JwtService("une-autre-cle-secrete-qui-n-est-pas-celle-du-serveur-123456", 86400000,0)
+        String forgedToken = new JwtService("une-autre-cle-secrete-qui-n-est-pas-celle-du-serveur-123456", 86400000, 0)
                 .generateToken(EMAIL, 0);
 
-        assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer " + forgedToken, Map.class).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me(forgedToken, Map.class).getStatusCode());
     }
 
     @Test
@@ -278,14 +336,14 @@ public class AuthControllerTest {
         String token = register(USERNAME, EMAIL, PASSWORD).getBody().token();
         userRepository.deleteAll();
 
-        assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer " + token, Map.class).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me(token, Map.class).getStatusCode());
     }
 
     @Test
     public void meTest_cas_token_valide_pour_un_email_inconnu() {
         String token = jwtService.generateToken("fantome@test.com", 0);
 
-        assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer " + token, Map.class).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me(token, Map.class).getStatusCode());
     }
 
     // ---------- POST /api/auth/guest ----------
@@ -319,7 +377,7 @@ public class AuthControllerTest {
     public void guestTest_le_token_permet_d_appeler_me() {
         AuthResult body = guest().getBody();
 
-        ResponseEntity<UserDto> response = me("Bearer " + body.token(), UserDto.class);
+        ResponseEntity<UserDto> response = me(body.token(), UserDto.class);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals(body.user().email(), response.getBody().email());
@@ -364,10 +422,9 @@ public class AuthControllerTest {
         assertEquals("Liste de l'invité", lists.getBody()[0].name());
 
         // l'ancien token invité portait l'ancien email : il ne doit plus fonctionner
-        assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer " + guest.token(), Map.class).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me(guest.token(), Map.class).getStatusCode());
         // et on peut se reconnecter normalement avec les nouveaux identifiants
-        assertEquals(HttpStatus.OK, restTemplate.postForEntity(API_LOGIN,
-                new LoginRequestDto(EMAIL, PASSWORD), AuthResult.class).getStatusCode());
+        assertEquals(HttpStatus.OK, login(EMAIL, PASSWORD, null).getStatusCode());
     }
 
     @Test
@@ -375,22 +432,22 @@ public class AuthControllerTest {
         register("test1", EMAIL, PASSWORD);
         AuthResult guest = guest().getBody();
 
-        ResponseEntity<Map> response = restTemplate.postForEntity(API_REGISTER,
-                withToken(new RegisterRequestDto("test2", "TEST@test.com", PASSWORD), guest.token()), Map.class);
+        ResponseEntity<Map> response = post(API_REGISTER,
+                new RegisterRequestDto("test2", "TEST@test.com", PASSWORD), guest.token(), Map.class);
 
         assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
         assertEquals("Email already in use", response.getBody().get("message"));
         // l'invité est resté invité, avec son token toujours valide
         assertTrue(userRepository.findByEmail(guest.user().email()).orElseThrow().isGuest());
-        assertEquals(HttpStatus.OK, me("Bearer " + guest.token(), UserDto.class).getStatusCode());
+        assertEquals(HttpStatus.OK, me(guest.token(), UserDto.class).getStatusCode());
     }
 
     @Test
     public void registerTest_cas_vrai_compte_deja_connecte() {
         String token = register(USERNAME, EMAIL, PASSWORD).getBody().token();
 
-        ResponseEntity<Map> response = restTemplate.postForEntity(API_REGISTER,
-                withToken(new RegisterRequestDto("autre", "autre@test.com", PASSWORD), token), Map.class);
+        ResponseEntity<Map> response = post(API_REGISTER,
+                new RegisterRequestDto("autre", "autre@test.com", PASSWORD), token, Map.class);
 
         assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
         assertEquals("already connected", response.getBody().get("message"));
@@ -428,7 +485,7 @@ public class AuthControllerTest {
         // l'invité n'existe plus, et son ancien token ne fonctionne plus
         assertFalse(userRepository.existsById(guestUser.getId()));
         assertEquals(1, userRepository.count());
-        assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer " + guest.token(), Map.class).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me(guest.token(), Map.class).getStatusCode());
     }
 
     @Test
@@ -478,13 +535,13 @@ public class AuthControllerTest {
         createGamesList(guestUser, "Invité 1", 1);
         createGamesList(guestUser, "Invité 2", 2);
 
-        ResponseEntity<Map> response = restTemplate.postForEntity(API_LOGIN,
-                withToken(new LoginRequestDto(EMAIL, "mauvaisMotDePasse"), guest.token()), Map.class);
+        ResponseEntity<Map> response = post(API_LOGIN,
+                new LoginRequestDto(EMAIL, "mauvaisMotDePasse"), guest.token(), Map.class);
 
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
         // l'invité existe toujours, garde ses 2 listes et son token
         assertTrue(userRepository.existsById(guestUser.getId()));
-        assertEquals(HttpStatus.OK, me("Bearer " + guest.token(), UserDto.class).getStatusCode());
+        assertEquals(HttpStatus.OK, me(guest.token(), UserDto.class).getStatusCode());
         GamesListDto[] guestLists = getGamesLists(guest.token()).getBody();
         assertEquals(2, guestLists.length);
         assertEquals("Invité 1", guestLists[0].name());
@@ -517,14 +574,27 @@ public class AuthControllerTest {
     @Test
     public void logoutTest_cas_nominal_l_ancien_token_est_refuse() {
         String token = register(USERNAME, EMAIL, PASSWORD).getBody().token();
-        assertEquals(HttpStatus.OK, me("Bearer " + token, UserDto.class).getStatusCode());
+        assertEquals(HttpStatus.OK, me(token, UserDto.class).getStatusCode());
 
         ResponseEntity<Void> response = logout(token);
 
         assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
         assertEquals(1, userRepository.findByEmail(EMAIL).orElseThrow().getTokenVersion());
         // le token n'a pas expiré et sa signature est bonne, mais il a été révoqué
-        assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer " + token, Map.class).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me(token, Map.class).getStatusCode());
+    }
+
+    /** SEC-06 : le cookie est HttpOnly, seul le back peut l'effacer. Même nom et même Path, sinon le navigateur le garde. */
+    @Test
+    public void logoutTest_efface_le_cookie() {
+        String token = register(USERNAME, EMAIL, PASSWORD).getBody().token();
+
+        String cookie = setCookie(logout(token), TOKEN_COOKIE);
+
+        assertNotNull(cookie, "le logout doit renvoyer un Set-Cookie pour effacer le token");
+        assertTrue(cookie.startsWith(TOKEN_COOKIE + "=;"), "valeur vide attendue : " + cookie);
+        assertTrue(cookie.contains("Max-Age=0"), cookie);
+        assertTrue(cookie.contains("Path=/api"), cookie);
     }
 
     @Test
@@ -534,8 +604,8 @@ public class AuthControllerTest {
 
         String newToken = login(EMAIL, PASSWORD, null).getBody().token();
 
-        assertEquals(HttpStatus.OK, me("Bearer " + newToken, UserDto.class).getStatusCode());
-        assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer " + oldToken, Map.class).getStatusCode());
+        assertEquals(HttpStatus.OK, me(newToken, UserDto.class).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me(oldToken, Map.class).getStatusCode());
     }
 
     @Test
@@ -547,8 +617,8 @@ public class AuthControllerTest {
         logout(firstDevice);
 
         // comportement voulu de tokenVersion : « se déconnecter » déconnecte partout
-        assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer " + firstDevice, Map.class).getStatusCode());
-        assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer " + secondDevice, Map.class).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me(firstDevice, Map.class).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me(secondDevice, Map.class).getStatusCode());
     }
 
     @Test
@@ -558,7 +628,7 @@ public class AuthControllerTest {
 
         logout(token);
 
-        assertEquals(HttpStatus.OK, me("Bearer " + otherToken, UserDto.class).getStatusCode());
+        assertEquals(HttpStatus.OK, me(otherToken, UserDto.class).getStatusCode());
         assertEquals(0, userRepository.findByEmail("autre@test.com").orElseThrow().getTokenVersion());
     }
 
@@ -585,26 +655,24 @@ public class AuthControllerTest {
     public void logoutTest_invite_est_refuse() {
         AuthResult guest = guest().getBody();
 
-        ResponseEntity<Map> response = restTemplate.exchange(API_LOGOUT, HttpMethod.POST,
-                withToken(null, guest.token()), Map.class);
+        ResponseEntity<Map> response = post(API_LOGOUT, null, guest.token(), Map.class);
 
         // un invité qui révoquerait son token perdrait ses listes (décision 2 de SEC-03)
         assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
         assertEquals("guest cannot logout", response.getBody().get("message"));
         assertEquals(0, userRepository.findByEmail(guest.user().email()).orElseThrow().getTokenVersion());
-        assertEquals(HttpStatus.OK, me("Bearer " + guest.token(), UserDto.class).getStatusCode());
+        assertEquals(HttpStatus.OK, me(guest.token(), UserDto.class).getStatusCode());
     }
 
     @Test
     public void logoutTest_en_get_est_refuse() {
         String token = register(USERNAME, EMAIL, PASSWORD).getBody().token();
 
-        ResponseEntity<Map> response = restTemplate.exchange(API_LOGOUT, HttpMethod.GET,
-                withToken(null, token), Map.class);
+        ResponseEntity<Map> response = restTemplate.exchange(API_LOGOUT, HttpMethod.GET, entity(null, token), Map.class);
 
         assertNotEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
         assertEquals(0, userRepository.findByEmail(EMAIL).orElseThrow().getTokenVersion());
-        assertEquals(HttpStatus.OK, me("Bearer " + token, UserDto.class).getStatusCode());
+        assertEquals(HttpStatus.OK, me(token, UserDto.class).getStatusCode());
     }
 
     @Test
@@ -613,7 +681,7 @@ public class AuthControllerTest {
         register(USERNAME, EMAIL, PASSWORD);
         String legacyToken = tokenWithoutVersion(EMAIL);
 
-        assertEquals(HttpStatus.OK, me("Bearer " + legacyToken, UserDto.class).getStatusCode());
+        assertEquals(HttpStatus.OK, me(legacyToken, UserDto.class).getStatusCode());
     }
 
     @Test
@@ -623,18 +691,26 @@ public class AuthControllerTest {
 
         assertEquals(HttpStatus.NO_CONTENT, logout(legacyToken).getStatusCode());
 
-        assertEquals(HttpStatus.UNAUTHORIZED, me("Bearer " + legacyToken, Map.class).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me(legacyToken, Map.class).getStatusCode());
     }
 
     // ---------- outils ----------
 
+    /** POST comme le ferait le front : jeton CSRF, plus le cookie du token si {@code token} n'est pas null. */
+    private <T> ResponseEntity<T> post(String url, Object body, String token, Class<T> responseType) {
+        return restTemplate.exchange(url, HttpMethod.POST, entity(body, token), responseType);
+    }
+
+    /** Reconstruit {@link AuthResult} : l'utilisateur vient du body, le token du cookie. */
+    private static ResponseEntity<AuthResult> asAuthResult(ResponseEntity<UserDto> response) {
+        UserDto user = response.getBody();
+        AuthResult body = user == null ? null : new AuthResult(tokenFrom(response), user);
+        return new ResponseEntity<>(body, response.getHeaders(), response.getStatusCode());
+    }
+
     /** Déconnexion, avec ou sans token ({@code null}). */
     private ResponseEntity<Void> logout(String token) {
-        HttpHeaders headers = new HttpHeaders();
-        if (token != null) {
-            headers.setBearerAuth(token);
-        }
-        return restTemplate.exchange(API_LOGOUT, HttpMethod.POST, new HttpEntity<>(headers), Void.class);
+        return post(API_LOGOUT, null, token, Void.class);
     }
 
     /** Token tel qu'il était généré avant SEC-03 : même signature, mais sans claim de version. */
@@ -650,9 +726,7 @@ public class AuthControllerTest {
 
     /** Connexion, avec le token d'un utilisateur déjà connecté (invité ou non) si {@code token} n'est pas null. */
     private ResponseEntity<AuthResult> login(String email, String password, String token) {
-        LoginRequestDto body = new LoginRequestDto(email, password);
-        return restTemplate.postForEntity(API_LOGIN, token == null ? new HttpEntity<>(body) : withToken(body, token),
-                AuthResult.class);
+        return asAuthResult(post(API_LOGIN, new LoginRequestDto(email, password), token, UserDto.class));
     }
 
     private void createGamesList(User user, String name) {
@@ -669,44 +743,50 @@ public class AuthControllerTest {
     }
 
     private ResponseEntity<GamesListDto[]> getGamesLists(String token) {
-        HttpHeaders headers = new HttpHeaders();
-        headers.setBearerAuth(token);
-        return restTemplate.exchange(API_GET_GAMES_LISTS, HttpMethod.GET, new HttpEntity<>(headers), GamesListDto[].class);
-    }
-
-    private <T> HttpEntity<T> withToken(T body, String token) {
-        HttpHeaders headers = new HttpHeaders();
-        headers.setBearerAuth(token);
-        return new HttpEntity<>(body, headers);
+        return restTemplate.exchange(API_GET_GAMES_LISTS, HttpMethod.GET, new HttpEntity<>(headers(token)), GamesListDto[].class);
     }
 
     private ResponseEntity<AuthResult> register(String username, String email, String password, String token) {
-        return restTemplate.postForEntity(API_REGISTER,
-                withToken(new RegisterRequestDto(username, email, password), token), AuthResult.class);
-    }
-
-    private ResponseEntity<AuthResult> guest() {
-        return restTemplate.postForEntity(API_GUEST, null, AuthResult.class);
+        return asAuthResult(post(API_REGISTER, new RegisterRequestDto(username, email, password), token, UserDto.class));
     }
 
     private ResponseEntity<AuthResult> register(String username, String email, String password) {
-        return restTemplate.postForEntity(API_REGISTER,
-                new RegisterRequestDto(username, email, password), AuthResult.class);
+        return register(username, email, password, null);
     }
 
-    private <T> ResponseEntity<T> me(String authorizationHeader, Class<T> responseType) {
-        HttpHeaders headers = new HttpHeaders();
-        if (authorizationHeader != null) {
-            headers.set(HttpHeaders.AUTHORIZATION, authorizationHeader);
-        }
-        return restTemplate.exchange(API_ME, HttpMethod.GET, new HttpEntity<>(headers), responseType);
+    private ResponseEntity<AuthResult> guest() {
+        return asAuthResult(post(API_GUEST, null, null, UserDto.class));
+    }
+
+    /** GET /me avec le cookie du token, ou sans cookie si {@code token} est null. */
+    private <T> ResponseEntity<T> me(String token, Class<T> responseType) {
+        return restTemplate.exchange(API_ME, HttpMethod.GET, new HttpEntity<>(headers(token)), responseType);
     }
 
     private void assertRegisterBadRequest(String username, String email, String password) {
-        ResponseEntity<Map> response = restTemplate.postForEntity(API_REGISTER,
-                new RegisterRequestDto(username, email, password), Map.class);
+        ResponseEntity<Map> response = post(API_REGISTER, new RegisterRequestDto(username, email, password), null, Map.class);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
         assertEquals(0, userRepository.count());
+    }
+
+    /** Les attributs de sécurité du cookie du token (SEC-06). */
+    private static void assertTokenCookie(String cookie) {
+        assertNotNull(cookie, "la réponse doit poser le cookie " + TOKEN_COOKIE);
+        assertFalse(cookie.startsWith(TOKEN_COOKIE + "=;"), "le cookie doit contenir le token : " + cookie);
+        assertTrue(cookie.contains("HttpOnly"), "illisible par le JavaScript : " + cookie);
+        assertTrue(cookie.contains("Secure"), "envoyé seulement en HTTPS : " + cookie);
+        assertTrue(cookie.contains("SameSite=Lax"), cookie);
+        assertTrue(cookie.contains("Path=/api"), "envoyé seulement aux URL /api : " + cookie);
+    }
+
+    private static long maxAge(String cookie) {
+        for (String attribute : cookie.split(";")) {
+            String trimmed = attribute.trim();
+            if (trimmed.startsWith("Max-Age=")) {
+                return Long.parseLong(trimmed.substring("Max-Age=".length()));
+            }
+        }
+        throw new AssertionError("pas de Max-Age : " + cookie);
     }
 }

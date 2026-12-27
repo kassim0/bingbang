@@ -95,6 +95,7 @@ On part du besoin, dans le contrôleur, et chaque étape fait apparaître la sui
   - `CookieCsrfTokenRepository.withHttpOnlyFalse()` : pose le cookie `XSRF-TOKEN`, que le JS doit pouvoir lire ;
   - un *request handler* : `CsrfTokenRequestAttributeHandler`, le plus simple, ou le `SpaCsrfTokenRequestHandler` de la doc. Le handler par défaut (`Xor...`) attend une valeur masquée, et ne marche pas avec la simple copie du cookie que fait Angular ;
   - un petit filtre qui **force** la création du cookie. Par défaut, Spring ne pose `XSRF-TOKEN` que si quelqu'un lit le token pendant la requête (on dit que le token est *différé*), et personne ne le lit chez toi.
+- ⚠️ **Désactive la rotation du jeton CSRF** : `.sessionAuthenticationStrategy(new NullAuthenticatedSessionStrategy())` dans la configuration `.csrf(...)`. La doc prévient que Spring efface le jeton CSRF « après une authentification réussie ». Avec un JWT, `JwtAuthFilter` authentifie **chaque** requête : Spring effacerait donc le cookie `XSRF-TOKEN` à chaque requête connectée (`Set-Cookie: XSRF-TOKEN=; Max-Age=0`), et le POST suivant d'Angular partirait sans en-tête (403). Ce bug a été trouvé par les e2e, et il est couvert par `CsrfProtectionTest`.
 - N'exclus **pas** `login`, `register` et `guest` du CSRF. Sinon un site tiers pourrait te connecter à **son** compte à ton insu : c'est le *login CSRF*.
 - 👉 Le cookie `XSRF-TOKEN` doit exister **avant** le premier POST, c'est-à-dire avant `/guest` au chargement de la page. Il faut donc que le front commence par une requête GET (**étape 9**).
 - À vérifier : la réponse `401` de `GET /api/auth/me` (sans cookie de session) contient bien un `Set-Cookie: XSRF-TOKEN=...`.
@@ -134,7 +135,8 @@ On part du besoin, dans le contrôleur, et chaque étape fait apparaître la sui
 3. **Confondre 403 et 401.** Après l'étape 7, un `403` sur un POST veut presque toujours dire que l'en-tête `X-XSRF-TOKEN` manque ou ne correspond pas au cookie, pas un problème d'authentification.
 4. **Le handler CSRF par défaut.** Avec `XorCsrfTokenRequestAttributeHandler`, la valeur brute du cookie copiée par Angular est refusée : 403 sur tous les POST.
 5. **Le token différé.** Sans le filtre qui force la création, `XSRF-TOKEN` n'est jamais posé, et le tout premier POST (`/guest`) reçoit un 403.
-6. **Le SSR.** Le serveur SSR (`server.ts`) ne transmet pas les cookies du navigateur au back. Garde les appels d'auth côté navigateur (les `isPlatformBrowser` existants).
+6. **La rotation du jeton CSRF à chaque requête.** Le premier POST passe, puis tout POST qui suit une requête connectée reçoit un 403 : dans l'onglet Réseau, une réponse contient `Set-Cookie: XSRF-TOKEN=; Max-Age=0`. Voir l'étape 7 (`NullAuthenticatedSessionStrategy`).
+7. **Le SSR.** Le serveur SSR (`server.ts`) ne transmet pas les cookies du navigateur au back. Garde les appels d'auth côté navigateur (les `isPlatformBrowser` existants).
 
 ---
 

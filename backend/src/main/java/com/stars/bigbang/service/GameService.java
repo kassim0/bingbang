@@ -83,13 +83,13 @@ public class GameService {
      */
     @Transactional
     public GamesList createGamesList(NewGamesListDto newGamesListDto, Long userId) {
-        if(newGamesListDto.games() == null && newGamesListDto.name() == null){
+        if(newGamesListDto.games() == null ||  newGamesListDto.name().isBlank()){
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         GamesList gamesList = new GamesList();
         List<Game> savedGames = new ArrayList<>();
-        String listName = newGamesListDto.name() == null ? "" : newGamesListDto.name().strip();
-        GameSearchResult[] games = newGamesListDto.games() == null ? new GameSearchResult[0] : newGamesListDto.games();
+        String listName = newGamesListDto.name().strip();
+        GameSearchResult[] games = newGamesListDto.games();
 
         for (GameSearchResult result : games) {
             Game game = findOrCreateGame(result);
