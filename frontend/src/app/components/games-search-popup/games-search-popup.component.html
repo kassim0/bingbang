@@ -45,7 +45,7 @@
 
 <div class="popup-actions">
   <button mat-button type="button" data-testid="popup-cancel" (click)="cancel()">Cancel</button>
-  <button type="button" data-testid="popup-confirm" [disabled]="addedGames.length === 0" (click)="confirm()">
+  <button type="button" data-testid="popup-confirm" [disabled]="addedGames.length === 0 && listNameInput.length === 0" (click)="confirm()">
     {{ confirmLabel }}
   </button>
 </div>

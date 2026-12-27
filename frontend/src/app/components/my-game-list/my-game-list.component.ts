@@ -13,6 +13,7 @@ import {switchMap} from "rxjs";
 import {GamesSearchPopupComponent} from "../games-search-popup/games-search-popup.component";
 import {GameCoverComponent} from "../share/game-cover/game-cover.component";
 import {ConfirmDialogComponent} from "../share/confirm-dialog/confirm-dialog.component";
+import {GameCommentPopupComponent} from "../game-comment-popup/game-comment-popup.component";
 
 /**
  * Popup d'une liste : renommer, retirer des jeux (appliqué au clic sur « Save »),
@@ -105,6 +106,14 @@ export class MyGameListComponent {
         },
         error: () => this.notify('Could not add the games. Please try again.'),
       });
+    });
+  }
+
+  openGameCommentPopup(gameId:number){
+    const dialogRef = this.dialog.open(GameCommentPopupComponent, {
+      width: '560px',
+      data: {gameId:gameId, gameslistId : this.gamesList.id}
+      //autoFocus: 'input', // le curseur arrive dans le premier champ, pas sur la croix de fermeture
     });
   }
 

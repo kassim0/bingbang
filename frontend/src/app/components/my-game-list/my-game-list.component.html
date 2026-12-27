@@ -11,8 +11,10 @@
 <ul class="games">
   @for (gameItem of gamesList.games; track gameItem.id) {
     <li>
-      <app-game-cover [url]="gameItem.game.backgroundImage" />
-      <span class="game-name" [class.line-through]="isGameSelected(gameItem.game)">{{ gameItem.game.name }}</span>
+      <div class="game-first-info" (click)="openGameCommentPopup(gameItem.id)">
+        <app-game-cover [url]="gameItem.game.backgroundImage" />
+        <span class="game-name" [class.line-through]="isGameSelected(gameItem.game)">{{ gameItem.game.name }}</span>
+      </div>
       <button mat-icon-button type="button" color="primary"
               [attr.data-testid]="'delete-game-' + gameItem.game.id"
               [attr.aria-label]="(isGameSelected(gameItem.game) ? 'Keep ' : 'Remove ') + gameItem.game.name"
