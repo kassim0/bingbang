@@ -1,8 +1,8 @@
 package com.stars.bigbang.controller;
 
-import com.stars.bigbang.security.UserPrincipal;
+import com.stars.bigbang.dto.response.GameReviewDto;
+import com.stars.bigbang.service.GameReviewService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -13,10 +13,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 @RequiredArgsConstructor
 @Validated
-public class UserCommentController {
+public class GameReviewController {
 
-    @GetMapping(value = "/getUserCommentGame/{gameId}")
-    public void getUserCommentGame(@AuthenticationPrincipal UserPrincipal user, @PathVariable long gameId){
+    GameReviewService gameReviewService;
 
+    @GetMapping(value = "/getGameReview/{gamesListId}/{gameId}")
+    public GameReviewDto getGameReview(@PathVariable long gamesListId, @PathVariable long gameId){
+       return gameReviewService.getGameReview(gamesListId, gameId);
     }
 }
