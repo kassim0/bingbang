@@ -109,10 +109,10 @@ export class MyGameListComponent {
     });
   }
 
-  openGameCommentPopup(gameId:number){
+  openGameCommentPopup(game:Game){
     const dialogRef = this.dialog.open(GameCommentPopupComponent, {
       width: '560px',
-      data: {gameId:gameId, gameslistId : this.gamesList.id}
+      data: {game:game, gameslistId : this.gamesList.id}
       //autoFocus: 'input', // le curseur arrive dans le premier champ, pas sur la croix de fermeture
     });
   }

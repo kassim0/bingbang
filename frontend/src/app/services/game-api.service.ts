@@ -34,7 +34,7 @@ export class GameApiService {
     return this.http.get<Game>(`${this.base}/game/getGame`);
   }
 
-  getUserCommentGame(gameId: number | undefined, gamesListId: number | undefined) {
-    return this.http.get<UserCommentGame>(`${this.base}/game/getUserCommentGame`);
+  getGameReview(game: Game | undefined, gamesListId: number | undefined) {
+    return this.http.get<UserCommentGame>(``);
   }
 }

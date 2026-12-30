@@ -1,6 +1,7 @@
 import {Component, Inject, OnInit} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialogRef} from "@angular/material/dialog";
 import {GameApiService} from "../../services/game-api.service";
+import {Game} from "../../models/games.model";
 
 @Component({
   selector: 'app-game-comment-popup',
@@ -11,20 +12,25 @@ import {GameApiService} from "../../services/game-api.service";
 })
 export class GameCommentPopupComponent implements OnInit {
 
-  gameId: number | undefined;
+  game: Game | undefined;
   gamesListId: number | undefined;
   backgroundImageGame: string | undefined;
 
   constructor(public dialogRef: MatDialogRef<GameCommentPopupComponent>,
               private gameApiService: GameApiService,
-              @Inject(MAT_DIALOG_DATA) public data: { gameId?: number, gameslistId?: number }) {
-    this.gameId = data?.gameId;
+              @Inject(MAT_DIALOG_DATA) public data: { game?: Game, gameslistId?: number }) {
+    this.game = data?.game;
     this.gamesListId = data?.gameslistId;
   }
 
   ngOnInit(): void {
-    this.gameApiService.getInfoGame(this.gameId); //background, plateforme, titre
-    this.gameApiService.getUserCommentGame(this.gameId, this.gamesListId); //liste des commentaires, note, date d'ajout dans la liste
+    /*On récupère
+    * La note
+    * La date d'ajout à la liste
+    * Les autres gamesList si présent dans d'autres
+    * La liste des commentaires avec leurs dates de créations/modifications
+    * */
+    this.gameApiService.getGameReview(this.game, this.gamesListId);
     }
 
 }

@@ -21,6 +21,7 @@ export interface GamesListEntry {
   id: number;
   game : Game;
   position : number;
+  createdAt : Date;
 }
 
 export interface UpdateGamesList{

@@ -5,6 +5,9 @@ import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.CreationTimestamp;
+
+import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "games_list_entry")
@@ -24,6 +27,10 @@ public class GamesListEntry {
 
     @Column(nullable = false)
     private int position;
+
+    @CreationTimestamp
+    @Column(updatable = false)
+    private LocalDateTime createdAt;
 
     public GamesListEntry(Game game, int position) {
         this.game = game;
