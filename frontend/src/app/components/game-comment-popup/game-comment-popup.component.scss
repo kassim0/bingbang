@@ -1,0 +1,9 @@
+// Jaquette IGDB "t_cover_big" : 264×374 px, on garde ce format portrait.
+img {
+  display: block;
+  width: 180px;
+  max-width: 100%;
+  aspect-ratio: 264 / 374;
+  object-fit: cover;
+  border-radius: 8px;
+}

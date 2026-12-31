@@ -11,9 +11,12 @@
 placeholder="Ajouter un commentaire"
 maxlength="2000"
 class="game-comment-control"
+[(ngModel)]="textareaCommentInput"
 ></textarea>
+<button mat-button (click)="publishComment()">publier</button>
 
-@for (comments of gameReviewComment?.comments; track comments.comment) {
+<h2>Mes commentaires</h2>
+@for (comments of gameReviewComment?.comments; track comments.createdAt) {
 <div class="game-comment">
   {{comments.comment}}
   {{comments.createdAt}}
