@@ -11,7 +11,7 @@
 <ul class="games">
   @for (gameItem of gamesList.games; track gameItem.id) {
     <li>
-      <div class="game-first-info" (click)="openGameCommentPopup(gameItem.id)">
+      <div class="game-first-info" (click)="openGameCommentPopup(gameItem.game)">
         <app-game-cover [url]="gameItem.game.backgroundImage" />
         <span class="game-name" [class.line-through]="isGameSelected(gameItem.game)">{{ gameItem.game.name }}</span>
       </div>

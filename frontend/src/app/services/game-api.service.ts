@@ -1,7 +1,8 @@
 import {Injectable} from '@angular/core';
 import {HttpClient} from '@angular/common/http';
 import {GameSearchResult, NewGameList} from '../models/game-search.models';
-import {Game, GamesList, UpdateGamesList,UserCommentGame} from "../models/games.model";
+import {Game, GamesList, UpdateGamesList} from "../models/games.model";
+import {GameReviewComment} from "../models/gameReview.model";
 
 @Injectable({providedIn: 'root'})
 export class GameApiService {
@@ -34,7 +35,7 @@ export class GameApiService {
     return this.http.get<Game>(`${this.base}/game/getGame`);
   }
 
-  getGameReview(game: Game | undefined, gamesListId: number | undefined) {
-    return this.http.get<UserCommentGame>(``);
+  getGameReview(gamesListId: number | undefined, gameId: number | undefined) {
+    return this.http.get<GameReviewComment>(`${this.base}/getGameReview/${gamesListId}/${gameId}`,{responseType: 'json'});
   }
 }

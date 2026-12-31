@@ -1,2 +1,22 @@
-<p>game-comment-popup works!</p>
-{{gameId}}
+<img [src]="backgroundImageGame">
+<h1>{{game?.name}}</h1>
+
+<div class="game-fun-fact">
+<p>Ma note : {{gameReviewComment?.score}}</p>
+<p>Ajouté à la liste : {{gameReviewComment?.createdAt}}</p>
+<p>Aussi dans : N/A</p>
+</div>
+
+<textarea
+placeholder="Ajouter un commentaire"
+maxlength="2000"
+class="game-comment-control"
+></textarea>
+
+@for (comments of gameReviewComment?.comments; track comments.comment) {
+<div class="game-comment">
+  {{comments.comment}}
+  {{comments.createdAt}}
+</div>
+}
+

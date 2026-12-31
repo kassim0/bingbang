@@ -36,7 +36,3 @@ export interface GamesSearchPopupResult {
   addedGames : GameSearchResult[];
   listName : string;
 }
-
-export interface UserCommentGame{
-
-}

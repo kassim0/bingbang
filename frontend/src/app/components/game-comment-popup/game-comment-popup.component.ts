@@ -1,7 +1,8 @@
 import {Component, Inject, OnInit} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialogRef} from "@angular/material/dialog";
 import {GameApiService} from "../../services/game-api.service";
-import {Game} from "../../models/games.model";
+import {Game, GamesSearchPopupResult} from "../../models/games.model";
+import {GameReviewComment} from "../../models/gameReview.model";
 
 @Component({
   selector: 'app-game-comment-popup',
@@ -15,12 +16,14 @@ export class GameCommentPopupComponent implements OnInit {
   game: Game | undefined;
   gamesListId: number | undefined;
   backgroundImageGame: string | undefined;
+  gameReviewComment: GameReviewComment | undefined;
 
   constructor(public dialogRef: MatDialogRef<GameCommentPopupComponent>,
               private gameApiService: GameApiService,
               @Inject(MAT_DIALOG_DATA) public data: { game?: Game, gameslistId?: number }) {
     this.game = data?.game;
     this.gamesListId = data?.gameslistId;
+    this.backgroundImageGame=data.game?.backgroundImage;
   }
 
   ngOnInit(): void {
@@ -30,7 +33,9 @@ export class GameCommentPopupComponent implements OnInit {
     * Les autres gamesList si présent dans d'autres
     * La liste des commentaires avec leurs dates de créations/modifications
     * */
-    this.gameApiService.getGameReview(this.game, this.gamesListId);
+    this.gameApiService.getGameReview(this.gamesListId,this.game?.id).subscribe(
+      gameReviewComment=>{this.gameReviewComment = gameReviewComment;}
+    );
     }
 
 }

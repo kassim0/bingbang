@@ -11,7 +11,8 @@ public record GameDto(
         LocalDate releaseDate,
         String backgroundImage,
         Integer rawgId,
-        Integer igdbId
+        Integer igdbId,
+        String plateform
 ) {
     public static GameDto from(Game game) {
         return new GameDto(
@@ -21,7 +22,8 @@ public record GameDto(
                 game.getReleaseDate(),
                 game.getBackgroundImage(),
                 game.getRawgId(),
-                game.getIgdbId()
+                game.getIgdbId(),
+                game.getPlateform()
         );
     }
 }

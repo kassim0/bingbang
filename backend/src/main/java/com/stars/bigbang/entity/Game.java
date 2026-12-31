@@ -24,6 +24,8 @@ public class Game {
 
     private String backgroundImage;
 
+    private String plateform;
+
     @Column(unique = true)
     private Integer rawgId;
 

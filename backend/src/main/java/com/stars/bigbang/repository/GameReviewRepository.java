@@ -9,7 +9,7 @@ public interface GameReviewRepository extends JpaRepository<GameReview,Long> {
     @Query("""
         SELECT DISTINCT gr FROM GameReview gr
         WHERE gr.gamesList.id = :gamesListId
-        AND gr.game.id = :gametId
+        AND gr.game.id = :gameId
         """)
     GameReview findByGameReviewByGameAndGamesListId(long gamesListId, long gameId);
 }
