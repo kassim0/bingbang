@@ -13,7 +13,7 @@ maxlength="2000"
 class="game-comment-control"
 [(ngModel)]="textareaCommentInput"
 ></textarea>
-<button mat-button (click)="publishComment()">publier</button>
+<button (click)="publishComment()">publier</button>
 
 <h2>Mes commentaires</h2>
 @for (comments of gameReviewComment?.comments; track comments.createdAt) {
